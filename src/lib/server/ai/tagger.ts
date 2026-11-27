@@ -15,6 +15,10 @@ export interface TagItem {
 	description: string;
 	amount: number;
 	currency: string;
+	/** User/bank memo — sent only when non-empty. */
+	notes?: string | null;
+	/** Payee/payer (creditorName ?? debtorName) — sent only when non-empty. */
+	counterparty?: string | null;
 }
 
 export interface TagResult {
@@ -23,6 +27,15 @@ export interface TagResult {
 	confidence: number;
 	isTransfer: boolean;
 }
+
+/**
+ * `ok: false` means the model never answered (no key, network, outage, no credits) —
+ * distinct from `ok: true` with empty/low-confidence results, where it answered but
+ * wasn't sure. Callers use this to decide whether a row counts as "attempted".
+ */
+export type TagBatchOutcome =
+	| { ok: true; results: TagResult[] }
+	| { ok: false; reason: 'unconfigured' | 'api_error' };
 
 // ─── Client ─────────────────────────────────────────────────────────────────
 
@@ -145,28 +158,31 @@ Confidence: 1.0 for exact/trivial matches, 0.85+ for clear semantic matches, 0.6
  * Classifies a batch of uncategorised transactions using AI.
  * Returns category assignments with confidence scores.
  *
- * Returns empty array when AI is unavailable.
+ * Never throws: returns `{ ok: false }` when AI is unconfigured or the call fails.
  */
 export async function tagBatch(
 	items: TagItem[],
 	categories: string[],
 	fewShot?: string
-): Promise<TagResult[]> {
-	if (items.length === 0) return [];
+): Promise<TagBatchOutcome> {
+	if (items.length === 0) return { ok: true, results: [] };
 
 	const client = getClient();
-	if (!client) return [];
+	if (!client) return { ok: false, reason: 'unconfigured' };
 
 	// Map UUIDs to compact numeric IDs before sending to the model.
 	// UUIDs tokenize at ~1 token/char (36 tokens each) vs 1-2 tokens for a number,
 	// saving ~1700 tokens per 50-item batch. The model only echoes IDs back, so
 	// there is no semantic value in sending the full UUID.
 	const indexToId = new Map<string, string>(items.map((item, i) => [String(i), item.id]));
+	// Optional context keys are omitted (not sent as null) to keep the payload lean.
 	const remappedItems = items.map((item, i) => ({
 		id: String(i),
 		description: item.description,
 		amount: item.amount,
-		currency: item.currency
+		currency: item.currency,
+		...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
+		...(item.counterparty?.trim() ? { counterparty: item.counterparty.trim() } : {})
 	}));
 
 	try {
@@ -179,6 +195,7 @@ export async function tagBatch(
 					content: `You are a personal finance transaction classifier for a Spanish user.
 ${fewShot ? `\nKnown corrections:\n${fewShot}\n` : ''}
 Categories: ${categories.join(', ')}
+Optional fields "notes" (user/bank memo) and "counterparty" (payee/payer) help disambiguate.
 Classify these ${items.length} transactions:
 ${JSON.stringify(remappedItems)}`
 				}
@@ -219,7 +236,7 @@ ${JSON.stringify(remappedItems)}`
 		// Remap numeric IDs back to the original UUIDs before returning.
 		// Drop any result whose ID the model hallucinated (not in indexToId).
 		const validNames = new Set(categories);
-		return parsed
+		const results = parsed
 			.filter(
 				(r) =>
 					indexToId.has(r.id) &&
@@ -227,9 +244,10 @@ ${JSON.stringify(remappedItems)}`
 					typeof r.confidence === 'number'
 			)
 			.map((r) => ({ ...r, id: indexToId.get(r.id)! }));
+		return { ok: true, results };
 	} catch (err) {
 		console.error('[AI] tagBatch failed:', err);
-		return [];
+		return { ok: false, reason: 'api_error' };
 	}
 }
 

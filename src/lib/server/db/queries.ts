@@ -34,6 +34,24 @@ const excludeMovements = [
 	isNull(transactions.conversionCounterpartId)
 ];
 
+/**
+ * Candidate predicate for AI tagging — rows with no category from any source (user,
+ * bank file, or a previous AI guess), excluding movements and opening balances, which
+ * aren't real spend/income and shouldn't be categorised. `freshOnly` narrows to rows
+ * the AI has never answered for (see `aiTagAttemptedAt`). Shared by upload tagging,
+ * in-app re-tagging, the untagged counts and the "Untagged" filter tab.
+ */
+export function untaggedWhere({ freshOnly }: { freshOnly: boolean }) {
+	return [
+		isNull(transactions.categoryOverride),
+		isNull(transactions.category),
+		isNull(transactions.categoryAI),
+		...excludeMovements,
+		eq(transactions.isOpeningBalance, false),
+		...(freshOnly ? [isNull(transactions.aiTagAttemptedAt)] : [])
+	];
+}
+
 // ---------------------------------------------------------------------------
 // Rolling balance query
 // ---------------------------------------------------------------------------

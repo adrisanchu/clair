@@ -182,6 +182,10 @@ export const transactions = coreSchema.table(
 		categoryAI: text('category_ai'),
 		// Pairs with categoryAI — the AI's confidence in that guess
 		categoryConfidence: numeric('category_confidence', { precision: 4, scale: 3 }),
+		// Set when the AI actually answered for this row (tagged OR skipped as low-confidence).
+		// Null ⇔ never seen by the model (AI unconfigured/unreachable at import) — drives the
+		// "auto-tag untagged transactions" CTA, which only offers rows the AI has never tried.
+		aiTagAttemptedAt: timestamp('ai_tag_attempted_at'),
 
 		// User corrections — never overwritten on re-upload
 		categoryOverride: text('category_override'),
