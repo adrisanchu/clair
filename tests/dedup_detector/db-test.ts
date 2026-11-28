@@ -12,29 +12,15 @@
  * Requires: docker compose up -d && npm run db:migrate && npm run db:seed
  */
 
-// ── Load .env (same trick as seed-owner.ts) ───────────────────────────────
-try {
-	(process as unknown as { loadEnvFile: (p: string) => void }).loadEnvFile('.env');
-} catch {
-	/* env may already be set */
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-	console.error('DATABASE_URL not set — run from project root with .env present');
-	process.exit(1);
-}
+// ── Load TEST env only (refuses to run against preview/prod) ───────────────
+import { TEST_DATABASE_URL as DATABASE_URL } from '../_shims/load-test-env.js';
 
 // ── Imports ───────────────────────────────────────────────────────────────
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { eq, inArray } from 'drizzle-orm';
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
+import { fixturePath } from '../fixtures.js';
 
 const { parseCSV, getProfile } = await import('../../src/lib/server/parsers/index.js');
 const { classifyRow } = await import('../../src/lib/server/dedup.js');
@@ -42,8 +28,8 @@ const { classifyRow } = await import('../../src/lib/server/dedup.js');
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const r1 = parseCSV(readFileSync(join(dataDir, 'revolut_1.csv'), 'utf-8'), profile);
-const r2 = parseCSV(readFileSync(join(dataDir, 'revolut_2.csv'), 'utf-8'), profile);
+const r1 = parseCSV(readFileSync(fixturePath('revolut_1.csv'), 'utf-8'), profile);
+const r2 = parseCSV(readFileSync(fixturePath('revolut_2.csv'), 'utf-8'), profile);
 
 // ── DB connection (own client, no $lib alias needed) ──────────────────────
 const client = postgres(DATABASE_URL);

@@ -8,11 +8,7 @@
  * Run: npx tsx tests/dedup_detector/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
+import { fixturePath } from '../fixtures.js';
 
 // ── Import parser using relative paths (no $lib alias) ────────────────────
 const { parseCSV } = await import('../../src/lib/server/parsers/index.js');
@@ -21,8 +17,8 @@ const { getProfile } = await import('../../src/lib/server/parsers/index.js');
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const csv1 = readFileSync(join(dataDir, 'revolut_1.csv'), 'utf-8');
-const csv2 = readFileSync(join(dataDir, 'revolut_2.csv'), 'utf-8');
+const csv1 = readFileSync(fixturePath('revolut_1.csv'), 'utf-8');
+const csv2 = readFileSync(fixturePath('revolut_2.csv'), 'utf-8');
 
 const r1 = parseCSV(csv1, profile);
 const r2 = parseCSV(csv2, profile);

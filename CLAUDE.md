@@ -89,7 +89,11 @@ const { data: session } = authClient.useSession();
 | `src/app.d.ts`                     | TypeScript types for `App.Locals`                                 |
 | `src/routes/layout.css`            | Global CSS + Tailwind v4 `@theme` design tokens                   |
 | `compose.yaml`                     | Docker Compose for local dev Postgres                             |
-| `compose.test.yaml`                | Docker Compose for isolated test Postgres (empty DB)              |
+| `compose.test.yaml`                | Docker Compose for the disposable test Postgres (`clair_db_test`) |
+| `scripts/test-env/reset.sh`        | Rebuilds the test env (`npm run test:db:reset`)                   |
+| `scripts/sandbox.ts`               | Isolated sandbox users on the preview DB (`npm run sandbox`)      |
+| `tests/data/` + `tests/GLOSSARY.md` | All test fixtures, flat, one copy each (gitignored); glossary of contents (committed) |
+| `tests/fixtures.ts`                | `fixturePath(name)` — the only way harnesses resolve fixtures     |
 | `scripts/seed-owner.ts`            | Creates first owner account (run once after first migration)      |
 
 ## Better Auth Patterns
@@ -136,89 +140,82 @@ npm run db:migrate    # applies migration to DB
 
 ## Development Setup
 
-### Local database environments
+### Environments
 
-Two independent Postgres containers share the same image (`postgres:16-alpine`) but use separate volumes:
+| Mode | Command | App URL | Database | Env files | Data |
+|------|---------|---------|----------|-----------|------|
+| **Test** | `npm run dev:test` | :5174 | Docker `clair_db_test` (:5433, `compose.test.yaml`) | `.env.test` (committed, no secrets) + `.env.test.local` (gitignored, real `ANTHROPIC_API_KEY`) | Disposable — fake user + fixtures from `tests/` |
+| **Preview** | `npm run dev` | :5173 | Docker `clair_db` (:5432, `compose.yaml`) | `.env` (gitignored) | **Real data** destined for prod |
+| **Prod** | Vercel | clair.vercel.app | Neon | Vercel env vars; `.env.prod` (gitignored) only for maintenance scripts | Real |
 
-| Environment | Compose file | Container | Host port | Volume | Purpose |
-|-------------|-------------|-----------|-----------|--------|---------|
-| **Dev** | `compose.yaml` | `clair_db` | 5432 | `clair_clair_pgdata` | Primary workspace with real data (close-to-prod) |
-| **Test** | `compose.test.yaml` | `clair_db_test` | 5433 | `clair_test_clair_test_pgdata` | Empty DB for testing new features / breaking changes |
+Vite loads `.env` then `.env.[mode]` then `.env.[mode].local` (later wins; shell vars win over all),
+so `.env.test` must define every key `.env` does or the preview value leaks into test mode.
 
-Both can run side by side. The dev server connects to whichever you specify via `DATABASE_URL`.
+> ⚠️ **Never write to the preview DB directly.** Test against `clair_db_test`; when you need
+> real-world data, use an isolated sandbox (below). `npm run db:migrate` targets preview (`.env`).
 
-#### Running against dev (default)
+#### Test — rebuild from scratch any time
 
 ```bash
-docker compose up -d        # start dev DB on :5432
-npm run dev                 # uses DATABASE_URL from .env (port 5432)
+npm run test:db:reset          # recreate clair_db_test, migrate, seed test@test.com / test1234, import tests/ fixtures (no AI)
+npm run test:db:reset -- --ai  # same, but AI-tag on import (key from .env.test.local)
+npm run dev:test               # http://localhost:5174
 ```
 
-#### Running against test
+`scripts/test-env/reset.sh` only ever reads `.env.test(.local)` and refuses any `DATABASE_URL`
+that isn't `localhost:5433`. Fixtures go through the real HTTP upload pipeline
+(`scripts/test-env/seed-fixtures.ts` — edit its `ACCOUNTS` manifest to change the dataset).
+DB-writing harnesses in `tests/` load env via `tests/_shims/load-test-env.ts`, which applies the
+same guard. `drizzle-kit migrate` and the `tsx` scripts honour a `DATABASE_URL` set in the shell.
+
+#### Preview — isolated sandboxes on real data
 
 ```bash
-docker compose -f compose.test.yaml up -d   # start test DB on :5433
-DATABASE_URL="postgres://root:mysecretpassword@localhost:5433/local" npm run dev
+npm run sandbox -- create <name>        # new user <name>@sandbox.clair.local + its own workspace; prints password
+npm run sandbox -- list
+npm run sandbox -- destroy <name>       # dry run
+npm run sandbox -- destroy <name> --yes # delete everything it owns (one transaction, verifies nothing else changed)
 ```
 
-#### First-time test DB setup
+Sandboxes can't see real accounts (access is workspace-scoped). The script refuses non-local DBs.
+
+#### Prod maintenance (Neon)
 
 ```bash
-docker compose -f compose.test.yaml up -d
-
-# Apply migrations (drizzle-kit migrate doesn't support env override — apply SQL directly)
-for f in drizzle/migrations/0*.sql; do
-  sed 's/--> statement-breakpoint//g' "$f" | docker exec -i clair_db_test psql -U root -d local
-done
-
-# Seed a test user
-DATABASE_URL="postgres://root:mysecretpassword@localhost:5433/local" \
-  npx tsx scripts/seed-owner.ts --email=test@test.com --name="Test" --password=test1234
-```
-
-#### Tear down (without affecting dev)
-
-```bash
-docker compose -f compose.test.yaml down -v   # destroy test DB + data only
+npm run db:verify:prod    # read-only: local migrations vs. Neon's __drizzle_migrations
+npm run db:migrate:prod   # apply pending migrations to Neon (.env.prod)
 ```
 
 ### First time (fresh clone)
 
 ```bash
-docker compose up -d                     # start Postgres
 npm install
-npm run db:generate && npm run db:migrate    # NOTE: db:generate needs a TTY — run in terminal, not CI
+cp .env.example .env                     # fill BETTER_AUTH_SECRET (+ ANTHROPIC_API_KEY)
+docker compose up -d && npm run db:migrate
 npx tsx scripts/seed-owner.ts --email=you@example.com --name="Pablo" --password=yourpassword
 npm run dev
-```
-
-### Daily workflow
-
-```bash
-docker compose up -d   # start DB (if not running)
-npm run dev
+npm run test:db:reset                    # optional: disposable test env
 ```
 
 ### Useful commands
 
 ```bash
-npm run db:studio        # open Drizzle Studio (DB GUI at localhost:4983)
+npm run db:studio        # open Drizzle Studio (DB GUI at localhost:4983) — preview DB
 npm run auth:schema      # after editing auth.ts
-npm run db:generate      # after editing schema.ts
-npm run db:migrate       # apply pending migrations
-docker compose down -v   # destroy dev DB + data (full reset)
+npm run db:generate      # after editing schema.ts — needs a TTY, run in a terminal
+npm run db:migrate       # apply pending migrations to PREVIEW (.env)
 ```
 
 ## Environment Variables
 
 ```bash
-# .env
 DATABASE_URL="postgres://root:mysecretpassword@localhost:5432/local"
 ORIGIN="http://localhost:5173"
 BETTER_AUTH_SECRET="..."        # 32+ chars, generate with: openssl rand -base64 32
+BETTER_AUTH_URL="http://localhost:5173"
+ANTHROPIC_API_KEY="sk-ant-..."  # optional — AI tagging skips gracefully without it
 RESEND_API_KEY="re_..."         # for email invites
 EMAIL_FROM="noreply@clair.app"
-ANTHROPIC_API_KEY="sk-ant-..."  # Phase 5 only — not needed for MVP
 ```
 
 ## Route Structure
@@ -260,8 +257,9 @@ src/routes/
 
 Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es`
 
-**Implemented parsers** (`src/lib/server/parsers/profiles/`): `revolut_eu`, `bankinter_es` only.
-`caixabank_es`, `bbva_es`, and `myinvestor_es` are not yet built.
+**Implemented parsers** (`src/lib/server/parsers/profiles/`): `revolut_eu` (CSV), `bankinter_es` (XLSX),
+`caixabank_es` (legacy binary `.xls`, read by SheetJS through the XLSX path). `bbva_es` and
+`myinvestor_es` are not yet built.
 
 ## Build Phases
 
@@ -272,7 +270,7 @@ Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `m
 | ----- | ---------------------------------------------------------- | ------------ |
 | 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Complete** |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
-| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; only `revolut_eu` + `bankinter_es` parsers exist |
+| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es` parsers exist (no BBVA / MyInvestor) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |
@@ -310,3 +308,10 @@ The real runtime guard is the `try/catch` inside each function in `tagger.ts`: o
 6. API routes: check `locals.user` at top, throw `error(401)` if absent
 7. All amounts use the `<Amount>` component — never raw number strings
 8. Svelte 5: use `{@render children()}` for slots, `import type { Snippet }` for typed slots
+
+## Git Rules (very important)
+
+1. **No local commits.** Never run `git commit` (or amend/rebase to create commits) unless the user
+   explicitly asks for that specific commit. Leave changes in the working tree for the user to review.
+2. **No co-author or AI attribution.** Never add `Co-Authored-By:` trailers, "Generated with Claude
+   Code" footers, or any similar mention to commit messages or PR bodies.

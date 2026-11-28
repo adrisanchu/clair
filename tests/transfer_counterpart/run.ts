@@ -12,12 +12,8 @@
  * Run: npx tsx tests/transfer_counterpart/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { fixturePath } from '../fixtures.js';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
 
 const { parseXLSX, parseCSV, getProfile } = await import('../../src/lib/server/parsers/index.js');
 
@@ -25,12 +21,12 @@ const { parseXLSX, parseCSV, getProfile } = await import('../../src/lib/server/p
 
 const bankinterProfile = getProfile('bankinter_es');
 if (!bankinterProfile) throw new Error('bankinter_es profile not found');
-const bankinterBuffer = readFileSync(join(dataDir, 'bankinter_Q1-2026.xlsx'));
+const bankinterBuffer = readFileSync(fixturePath('bankinter_Q1-2026.xlsx'));
 const { rows: bankinterRows } = parseXLSX(bankinterBuffer, bankinterProfile);
 
 const revolutProfile = getProfile('revolut_eu');
 if (!revolutProfile) throw new Error('revolut_eu profile not found');
-const revolutCsvText = readFileSync(join(dataDir, 'revolut_2.csv'), 'utf-8');
+const revolutCsvText = readFileSync(fixturePath('revolut_2.csv'), 'utf-8');
 const { rows: revolutRows } = parseCSV(revolutCsvText, revolutProfile);
 
 // ── Matching helpers ──────────────────────────────────────────────────────────

@@ -5,10 +5,12 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
+		"dev:test": "vite dev --mode test --port 5174 --strictPort",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"test": "npx tsx scripts/verify-import-safety.ts",
+		"test:db:reset": "bash scripts/test-env/reset.sh",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
@@ -17,8 +19,11 @@
 		"db:push": "drizzle-kit push",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
+		"db:migrate:prod": "node --env-file=.env.prod node_modules/drizzle-kit/bin.cjs migrate",
+		"db:verify:prod": "tsx --env-file=.env.prod scripts/verify-migrations.ts",
 		"db:studio": "drizzle-kit studio",
 		"db:seed": "npx tsx scripts/seed-owner.ts",
+		"sandbox": "npx tsx scripts/sandbox.ts",
 		"auth:schema": "npx @better-auth/cli generate --output src/lib/server/db/auth.schema.ts"
 	},
 	"devDependencies": {

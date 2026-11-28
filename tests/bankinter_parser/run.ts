@@ -6,11 +6,7 @@
  * Run: npx tsx tests/bankinter_parser/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
+import { fixturePath } from '../fixtures.js';
 
 const { parseXLSX, getProfile, detectFileDirection } =
 	await import('../../src/lib/server/parsers/index.js');
@@ -18,7 +14,7 @@ const { parseXLSX, getProfile, detectFileDirection } =
 const profile = getProfile('bankinter_es');
 if (!profile) throw new Error('bankinter_es profile not found');
 
-const buffer = readFileSync(join(dataDir, 'bankinter_Q1-2026.xlsx'));
+const buffer = readFileSync(fixturePath('bankinter_Q1-2026.xlsx'));
 
 const { rows, skippedCount, errors } = parseXLSX(buffer, profile);
 
