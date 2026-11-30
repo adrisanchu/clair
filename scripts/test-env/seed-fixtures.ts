@@ -36,10 +36,10 @@ const ACCOUNTS: AccountSpec[] = [
 		ibanLast4: '9999',
 		files: [
 			'tests/backup/data/revolut-old-data.csv',
-			'tests/data/revolut_eur_20260810.csv',
-			'tests/data/revolut_same_minute.csv',
-			'tests/data/revolut_2.csv',
-			'tests/data/revolut_from_phone.csv'
+			'tests/data/revolut_eur_full-history.csv',
+			'tests/data/revolut_eur_same-minute.csv',
+			'tests/data/revolut_eur_dedup-second.csv',
+			'tests/data/revolut_eur_mobile-mojibake.csv'
 		]
 	},
 	{
@@ -48,7 +48,7 @@ const ACCOUNTS: AccountSpec[] = [
 		bankProfileId: 'bankinter_es',
 		currency: 'EUR',
 		ibanLast4: '8888',
-		files: ['tests/data/bankinter_Q1-2026.xlsx']
+		files: ['tests/data/bankinter_eur_q1-2026.xlsx']
 	},
 	{
 		displayName: 'Caixa',
@@ -56,7 +56,7 @@ const ACCOUNTS: AccountSpec[] = [
 		bankProfileId: 'caixabank_es',
 		currency: 'EUR',
 		ibanLast4: '0000',
-		files: ['tests/data/Caixabank_eur.xls']
+		files: ['tests/data/caixabank_eur_full-history.xls']
 	},
 	{
 		displayName: 'Revolut (SEK)',
@@ -64,7 +64,7 @@ const ACCOUNTS: AccountSpec[] = [
 		bankProfileId: 'revolut_eu',
 		currency: 'SEK',
 		ibanLast4: '2222',
-		files: ['tests/data/revolut_SEK.csv']
+		files: ['tests/data/revolut_sek_conversion.csv']
 	},
 	{
 		displayName: 'Revolut (VND)',
@@ -72,7 +72,7 @@ const ACCOUNTS: AccountSpec[] = [
 		bankProfileId: 'revolut_eu',
 		currency: 'VND',
 		ibanLast4: '3333',
-		files: ['tests/data/revolut_VND.csv']
+		files: ['tests/data/revolut_vnd_clean.csv']
 	},
 	{
 		displayName: 'Revolut (JPY)',
@@ -80,7 +80,7 @@ const ACCOUNTS: AccountSpec[] = [
 		bankProfileId: 'revolut_eu',
 		currency: 'JPY',
 		ibanLast4: '4444',
-		files: ['tests/data/revolut-fake-fees-and-returned.csv']
+		files: ['tests/data/revolut_jpy_fake-fees-and-states.csv']
 	},
 	{ displayName: 'Wallet', accountType: 'cash', currency: 'EUR', files: [] }
 ];

@@ -33,10 +33,10 @@ console.log('══════════════════════�
 // ── Test 1: detectEncoding ─────────────────────────────────────────────────
 console.log('1. detectEncoding');
 
-const csvBuffer = readFileSync(fixturePath('revolut_wrong_dateformat.csv'));
+const csvBuffer = readFileSync(fixturePath('revolut_eur_wrong-dateformat.csv'));
 const encodingResult = detectEncoding(csvBuffer);
 assert(
-	'revolut_wrong_dateformat.csv detected as utf-8',
+	'revolut_eur_wrong-dateformat.csv detected as utf-8',
 	encodingResult.value === 'utf-8',
 	`got: ${encodingResult.value}`
 );
@@ -49,7 +49,7 @@ assert(
 // ── Test 2: detectDelimiter ────────────────────────────────────────────────
 console.log('\n2. detectDelimiter');
 
-const semicolonText = readFileSync(fixturePath('semicolon_bank.csv'), 'utf8');
+const semicolonText = readFileSync(fixturePath('generic_eur_semicolon-preamble.csv'), 'utf8');
 const semicolonDel = detectDelimiter(semicolonText);
 assert(
 	'semicolon file: delimiter = ";"',
@@ -62,7 +62,7 @@ assert(
 	`got: ${semicolonDel.confidence.toFixed(2)}`
 );
 
-const revolutText = readFileSync(fixturePath('revolut_wrong_dateformat.csv'), 'utf8');
+const revolutText = readFileSync(fixturePath('revolut_eur_wrong-dateformat.csv'), 'utf8');
 const revolutDel = detectDelimiter(revolutText);
 assert('revolut file: delimiter = ","', revolutDel.value === ',', `got: "${revolutDel.value}"`);
 assert(
@@ -211,11 +211,11 @@ assert(
 	`got: ${isoResult.value}`
 );
 
-// ── Test 6: Integration — revolut_wrong_dateformat.csv ────────────────────
+// ── Test 6: Integration — revolut_eur_wrong-dateformat.csv ────────────────────
 console.log('\n6. Integration: uploadAndParse resolves an off-profile date format in-file');
 
-const wrongFormatBuffer = readFileSync(fixturePath('revolut_wrong_dateformat.csv'));
-const wrongFormatFile = new File([wrongFormatBuffer], 'revolut_wrong_dateformat.csv', {
+const wrongFormatBuffer = readFileSync(fixturePath('revolut_eur_wrong-dateformat.csv'));
+const wrongFormatFile = new File([wrongFormatBuffer], 'revolut_eur_wrong-dateformat.csv', {
 	type: 'text/csv'
 });
 
@@ -246,8 +246,8 @@ console.log(
 // ── Test 7: Integration — semicolon file (unknown bank) ───────────────────
 console.log('\n7. Integration: uploadAndParse with semicolon-delimited unknown bank file');
 
-const semicolonBuffer = readFileSync(fixturePath('semicolon_bank.csv'));
-const semicolonFile = new File([semicolonBuffer], 'semicolon_bank.csv', { type: 'text/csv' });
+const semicolonBuffer = readFileSync(fixturePath('generic_eur_semicolon-preamble.csv'));
+const semicolonFile = new File([semicolonBuffer], 'generic_eur_semicolon-preamble.csv', { type: 'text/csv' });
 
 const { profileId: semicolonProfileId, result: semicolonResult } = await uploadAndParse(
 	semicolonFile,

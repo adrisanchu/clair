@@ -94,6 +94,7 @@ const { data: session } = authClient.useSession();
 | `scripts/sandbox.ts`               | Isolated sandbox users on the preview DB (`npm run sandbox`)      |
 | `tests/data/` + `tests/GLOSSARY.md` | All test fixtures, flat, one copy each (gitignored); glossary of contents (committed) |
 | `tests/fixtures.ts`                | `fixturePath(name)` — the only way harnesses resolve fixtures     |
+| `tests/run-all.ts`                 | `npm run test:all` — discovers `tests/*/run.ts` + `db-test.ts`; harnesses must exit 1 on failure |
 | `scripts/seed-owner.ts`            | Creates first owner account (run once after first migration)      |
 
 ## Better Auth Patterns
@@ -160,6 +161,7 @@ so `.env.test` must define every key `.env` does or the preview value leaks into
 npm run test:db:reset          # recreate clair_db_test, migrate, seed test@test.com / test1234, import tests/ fixtures (no AI)
 npm run test:db:reset -- --ai  # same, but AI-tag on import (key from .env.test.local)
 npm run dev:test               # http://localhost:5174
+npm run test:all               # rebuild test DB + run every harness → one pass/fail (--no-reset, --filter=<text>)
 ```
 
 `scripts/test-env/reset.sh` only ever reads `.env.test(.local)` and refuses any `DATABASE_URL`

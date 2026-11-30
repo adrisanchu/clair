@@ -7,8 +7,8 @@
  * the detector, asserts, and everything is cleaned up on exit.
  *
  * The natural pair in the fixtures:
- *   - SEK anchor : +2162.60 SEK "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_SEK.csv
- *   - EUR funder : −200.00 EUR "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_2.csv
+ *   - SEK anchor : +2162.60 SEK "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_sek_conversion.csv
+ *   - EUR funder : −200.00 EUR "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_eur_dedup-second.csv
  *   → rate 2162.60 / 200 = 10.813
  *
  * Run (test DB only — env comes from .env.test via tests/_shims/load-test-env.ts):
@@ -60,11 +60,11 @@ const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
 const sekRows = parseCSV(
-	readFileSync(fixturePath('revolut_SEK.csv'), 'utf-8'),
+	readFileSync(fixturePath('revolut_sek_conversion.csv'), 'utf-8'),
 	profile
 ).rows;
 const eurRows = parseCSV(
-	readFileSync(fixturePath('revolut_2.csv'), 'utf-8'),
+	readFileSync(fixturePath('revolut_eur_dedup-second.csv'), 'utf-8'),
 	profile
 ).rows;
 

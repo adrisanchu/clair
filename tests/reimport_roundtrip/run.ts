@@ -39,11 +39,11 @@ import { computeEnrichmentDelta } from '../../src/lib/server/enrichment.js';
 import { parseCSV, getProfile } from '../../src/lib/server/parsers/index.js';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
 
-const fixture = fixturePath('revolut_eur_20260810.csv');
+const fixture = fixturePath('revolut_eur_full-history.csv');
 // Same-minute fixture: three beers in the same minute, same amount, same description,
 // distinguished only by their seconds (HH:mm:ss — the precision the normalizer now keeps;
 // see parseDateField in parsers/normalizer.ts).
-const beersFixture = fixturePath('revolut_same_minute.csv');
+const beersFixture = fixturePath('revolut_eur_same-minute.csv');
 
 let passed = 0;
 let failed = 0;

@@ -2,9 +2,9 @@
 /**
  * Integration test: dedup against real Postgres.
  *
- * Creates a throw-away bank account, inserts all revolut_1.csv rows,
+ * Creates a throw-away bank account, inserts all revolut_eur_dedup-first.csv rows,
  * then runs the REAL classifyRow() from src/lib/server/dedup.ts against each
- * revolut_2.csv row (not a hand-mirrored copy — so query bugs like a bad ::date
+ * revolut_eur_dedup-second.csv row (not a hand-mirrored copy — so query bugs like a bad ::date
  * cast are actually exercised). Scenario 2 additionally asserts that a fee-folded
  * amount with binary-float drift still dedupes on re-import. Cleans up on exit.
  *
@@ -28,8 +28,8 @@ const { classifyRow } = await import('../../src/lib/server/dedup.js');
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const r1 = parseCSV(readFileSync(fixturePath('revolut_1.csv'), 'utf-8'), profile);
-const r2 = parseCSV(readFileSync(fixturePath('revolut_2.csv'), 'utf-8'), profile);
+const r1 = parseCSV(readFileSync(fixturePath('revolut_eur_dedup-first.csv'), 'utf-8'), profile);
+const r2 = parseCSV(readFileSync(fixturePath('revolut_eur_dedup-second.csv'), 'utf-8'), profile);
 
 // ── DB connection (own client, no $lib alias needed) ──────────────────────
 const client = postgres(DATABASE_URL);
@@ -63,7 +63,7 @@ const [testAccount] = await db
 
 console.log(`\nTest account: ${testAccount.id}`);
 
-// ── Insert revolut_1 rows (simulates first upload) ───────────────────────
+// ── Insert revolut_eur_dedup-first rows (simulates first upload) ───────────────────────
 const insertedIds: string[] = [];
 for (const row of r1.rows) {
 	const [ins] = await db
@@ -85,12 +85,12 @@ for (const row of r1.rows) {
 	insertedIds.push(ins.id);
 }
 console.log(
-	`Inserted ${insertedIds.length} rows from revolut_1 (${r1.rows.filter((r) => r.status === 'pending').length} pending)\n`
+	`Inserted ${insertedIds.length} rows from revolut_eur_dedup-first (${r1.rows.filter((r) => r.status === 'pending').length} pending)\n`
 );
 
-// ── Classify each revolut_2 row via the REAL classifyRow() ────────────────
+// ── Classify each revolut_eur_dedup-second row via the REAL classifyRow() ────────────────
 console.log('══════════════════════════════════════════════════════════════════');
-console.log(' DB DEDUP TEST — revolut_2 rows vs revolut_1 in Postgres (real classifyRow)');
+console.log(' DB DEDUP TEST — revolut_eur_dedup-second rows vs revolut_eur_dedup-first in Postgres (real classifyRow)');
 console.log('══════════════════════════════════════════════════════════════════');
 console.log(' action             date          amount    description');
 console.log('──────────────────────────────────────────────────────────────────');

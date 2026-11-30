@@ -10,6 +10,7 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"test": "npx tsx scripts/verify-import-safety.ts",
+		"test:all": "npx tsx tests/run-all.ts",
 		"test:db:reset": "bash scripts/test-env/reset.sh",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",

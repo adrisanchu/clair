@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 /**
  * Opening balance logic test.
- * Parses revolut_balance.csv and verifies that the three balance values
+ * Parses revolut_eur_opening-balance.csv and verifies that the three balance values
  * can be derived directly from the CSV's own "Saldo" (running balance) column,
  * without requiring any manual user input.
  *
@@ -23,11 +23,11 @@ const { parseCSV, getProfile } = await import('../../src/lib/server/parsers/inde
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const csvText = readFileSync(fixturePath('revolut_balance.csv'), 'utf-8');
+const csvText = readFileSync(fixturePath('revolut_eur_opening-balance.csv'), 'utf-8');
 const { rows, skippedCount, errors } = parseCSV(csvText, profile);
 
 console.log('\n══════════════════════════════════════════════════════════════');
-console.log(' revolut_balance.csv — parsed rows');
+console.log(' revolut_eur_opening-balance.csv — parsed rows');
 console.log('══════════════════════════════════════════════════════════════');
 for (const r of rows) {
 	const date = r.accountingDate.toISOString().split('T')[0];

@@ -18,7 +18,7 @@ const { parseCSV, getProfile } = await import('../../src/lib/server/parsers/inde
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const csvText = readFileSync(fixturePath('revolut-fake-fees-and-returned.csv'), 'utf8');
+const csvText = readFileSync(fixturePath('revolut_jpy_fake-fees-and-states.csv'), 'utf8');
 const { rows, skippedCount, errors } = parseCSV(csvText, profile);
 
 let failures = 0;
