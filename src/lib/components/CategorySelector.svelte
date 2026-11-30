@@ -130,24 +130,24 @@
 	>
 		<!-- AI provenance: explain the spark and offer a one-click confirm -->
 		{#if aiSuggested && categoryAI}
-			<div class="flex items-center gap-2 px-2.5 pt-1.5 pb-1 text-[11px] text-text-secondary">
+			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-secondary">
 				<AiMark size={10} />
-				<span class="min-w-0 flex-1">
-					AI suggestion{#if confidencePct != null}
-						· <span class="font-mono tabular-nums">{confidencePct}%</span>{/if}
+				<span class="min-w-0 flex-1 truncate">
+					AI suggested{#if confidencePct != null}
+						<span class="ml-1 font-mono text-text-tertiary tabular-nums">{confidencePct}%</span>{/if}
 				</span>
 				<button
 					onclick={() => select(categoryAI)}
-					class="rounded-full px-2 py-0.5 text-[11px] font-medium text-primary-600 outline-none hover:bg-primary-50 focus-visible:ring-1 focus-visible:ring-primary-400"
+					class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-primary-600 outline-none hover:bg-primary-50 focus-visible:ring-1 focus-visible:ring-primary-400"
 				>
 					Confirm
 				</button>
 			</div>
 			<div class="-mx-1 my-1 h-px bg-border"></div>
 		{:else if aiUnsure}
-			<div class="flex items-center gap-2 px-2.5 pt-1.5 pb-1 text-[11px] text-text-tertiary">
+			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-tertiary">
 				<AiMark size={10} variant="unsure" />
-				AI wasn’t confident — pick one
+				<span class="min-w-0 truncate">AI unsure — pick one</span>
 			</div>
 			<div class="-mx-1 my-1 h-px bg-border"></div>
 		{/if}
