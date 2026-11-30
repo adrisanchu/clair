@@ -12,7 +12,8 @@
 		ChevronRight,
 		Info,
 		CircleAlert,
-		ReceiptText
+		ReceiptText,
+		CheckCheck
 	} from '@lucide/svelte';
 	import Amount from '$lib/components/Amount.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
@@ -26,6 +27,7 @@
 	import TransactionDetailSheet from '$lib/components/transactions/TransactionDetailSheet.svelte';
 	import CategorySelector from '$lib/components/CategorySelector.svelte';
 	import CostGroupTag from '$lib/components/CostGroupTag.svelte';
+	import AutoTagButton from '$lib/components/ai/AutoTagButton.svelte';
 	import TransactionFilters, {
 		type TxFacetSelection
 	} from '$lib/components/transactions/TransactionFilters.svelte';
@@ -165,7 +167,8 @@
 		{ key: 'all', label: 'All', count: data.counts.all },
 		{ key: 'expenses', label: 'Expenses', count: data.counts.expenses },
 		{ key: 'transfers', label: 'Transfers', count: data.counts.transfers },
-		{ key: 'review', label: 'Review', count: data.counts.review }
+		{ key: 'review', label: 'Review', count: data.counts.review },
+		{ key: 'untagged', label: 'Untagged', count: data.counts.untagged }
 	]);
 </script>
 
@@ -210,6 +213,11 @@
 						{/if}
 					</button>
 				{/each}
+
+				{#if data.aiAvailable}
+					<span class="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true"></span>
+					<AutoTagButton total={data.untagged.total} />
+				{/if}
 			</div>
 		</div>
 
@@ -283,7 +291,13 @@
 	<div class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
 		{#if data.rows.length === 0}
 			<div class="flex h-full items-center justify-center">
-				{#if hasFilters}
+				{#if activeFilter === 'untagged'}
+					<EmptyState
+						icon={CheckCheck}
+						title="Everything has a category"
+						description="Every transaction here has a category — from you, your bank or AI."
+					/>
+				{:else if hasFilters}
 					<EmptyState
 						icon={Search}
 						title="No transactions match your filters"
