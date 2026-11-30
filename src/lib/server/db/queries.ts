@@ -274,6 +274,9 @@ export interface TxRow {
 	notes: string | null;
 	category: string | null; // raw bank-file value
 	categoryAI: string | null; // AI guess
+	categoryConfidence: number | null; // AI's confidence in categoryAI (0–1)
+	/** The AI has answered for this row (tagged, or skipped as low-confidence). */
+	aiTagAttempted: boolean;
 	categoryOverride: string | null; // human decision
 	costGroup: string | null; // cross-cutting cost bucket label
 	bankAccountId: string;
@@ -466,6 +469,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				notes: transactions.notes,
 				category: transactions.category,
 				categoryAI: transactions.categoryAI,
+				categoryConfidence: transactions.categoryConfidence,
+				aiTagAttempted: sql<boolean>`${transactions.aiTagAttemptedAt} IS NOT NULL`,
 				categoryOverride: transactions.categoryOverride,
 				costGroup: transactions.costGroup,
 				bankAccountId: transactions.bankAccountId,
@@ -527,6 +532,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 						? parseFloat(r.amountEur as string)
 						: null,
 			exchangeRate: r.exchangeRate != null ? parseFloat(r.exchangeRate as string) : null,
+			categoryConfidence:
+				r.categoryConfidence != null ? parseFloat(r.categoryConfidence as string) : null,
 			status: r.status as 'pending' | 'posted' | 'review' | 'reverted',
 			isOpeningBalance: r.isOpeningBalance ?? false,
 			accountType: r.accountType ?? 'bank'

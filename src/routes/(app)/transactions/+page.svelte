@@ -441,6 +441,8 @@
 													txId={tx.id}
 													category={tx.category}
 													categoryAI={tx.categoryAI}
+													categoryConfidence={tx.categoryConfidence}
+													aiTagAttempted={tx.aiTagAttempted}
 													categoryOverride={tx.categoryOverride}
 													categories={data.categories}
 												/>
