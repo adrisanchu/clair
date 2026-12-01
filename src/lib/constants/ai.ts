@@ -23,3 +23,7 @@ export const TAG_MAX_TOKENS = 2048;
 // sessionStorage key holding the untagged ("fresh") count the user dismissed the CTA at;
 // the CTA returns in a new session or once the count grows past it.
 export const AUTO_TAG_DISMISS_KEY = 'clair:auto-tag-dismissed';
+// How long the "N transactions tagged" toast stays before closing itself (paused on hover).
+export const AUTO_TAG_RESULT_TOAST_MS = 8000;
+// The progress bar shows one pill per batch up to this many batches, then a continuous bar.
+export const AUTO_TAG_MAX_SEGMENTS = 12;
