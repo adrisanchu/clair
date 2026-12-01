@@ -151,6 +151,8 @@ npm run db:migrate    # applies migration to DB
 
 Vite loads `.env` then `.env.[mode]` then `.env.[mode].local` (later wins; shell vars win over all),
 so `.env.test` must define every key `.env` does or the preview value leaks into test mode.
+Both servers can run at once: test mode sets `AUTH_COOKIE_PREFIX="clair-test"` because browsers share
+cookies across localhost ports — without it, logging into one would log you out of the other.
 
 > ⚠️ **Never write to the preview DB directly.** Test against `clair_db_test`; when you need
 > real-world data, use an isolated sandbox (below). `npm run db:migrate` targets preview (`.env`).
