@@ -296,7 +296,15 @@ All shared constants live in `src/lib/constants/` as separate files grouped by d
 
 `isAiAvailable()` in `src/lib/server/ai/tagger.ts` checks only that `ANTHROPIC_API_KEY` is set. A more accurate name would be `isAiConfigured()`. It does **not** guarantee the key is valid, that the account has credits, or that Anthropic's API is reachable.
 
-The real runtime guard is the `try/catch` inside each function in `tagger.ts`: on any failure, AI functions return graceful fallbacks (empty array / exact-match fallback) so the upload flow never breaks.
+The real runtime guard is the `try/catch` inside each function in `tagger.ts`: on any failure they never throw. `matchCategories` falls back to an exact-match mapping; `tagBatch` returns `{ ok: false, reason }` (vs `{ ok: true, results }` when the model answered, even if unsure), so callers can tell "AI down" from "AI not confident" and the upload flow never breaks.
+
+### AI tagging flow (upload + on demand)
+
+- **Candidates** = `untaggedWhere()` in `src/lib/server/db/queries.ts`: no `categoryOverride` / `category` / `categoryAI`, not a transfer or conversion leg, not an opening balance. One rule shared by upload tagging, the in-app run, the untagged counts and the Transactions "Untagged" tab.
+- **`ai_tag_attempted_at`** is set on every row of a batch the model *answered* (tagged or skipped as low-confidence), never when the call failed. `freshOnly` (null attempt) drives the passive toast offer; the manual Auto-tag button also retries attempted rows.
+- **Engine:** `tagRows()` in `src/lib/server/ai/auto-tag.ts`. Writes are guarded (`… AND category_override IS NULL …`) so a category the user sets mid-run is never overwritten. `autoTagUpload()` (import) and `autoTagChunk()` (in-app) are thin wrappers; `countUntagged()` feeds `+layout.server.ts` (`depends('app:untagged')`).
+- **In-app runs:** `POST /api/ai/tag` tags ONE batch (`TAG_BATCH_SIZE`) per request and returns a keyset `nextCursor`; the client loop `autoTagRun` (`src/lib/ai/auto-tag-run.svelte.ts`) follows it, so requests stay short on serverless and the UI gets per-batch progress. A failed AI call returns 200 + `aborted` with the cursor unchanged.
+- **UI:** `AutoTagButton` (Transactions header), `AutoTagToast` (one sonner toast, id `auto-tag`, offer → progress → result/error; mounted logic in `(app)/+layout.svelte`), `AiMark` (the AI glyph) on AI-suggested category chips.
 
 **Things to improve later:**
 - Rename `isAiAvailable` → `isAiConfigured` for accuracy, or introduce a lightweight `/api/ai/status` health-check endpoint that caches the result of a real test call.
