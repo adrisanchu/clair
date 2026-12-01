@@ -124,7 +124,7 @@
 	</Popover.Trigger>
 
 	<Popover.Content
-		class="z-50 max-h-72 w-52 gap-1 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-md"
+		class="z-50 max-h-72 w-56 gap-1 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-md"
 		align="start"
 		sideOffset={4}
 	>
