@@ -27,22 +27,11 @@
  * Requires: a running DB (docker compose up -d) + a seeded user (npm run db:seed).
  */
 
-// ── Load .env (same trick as seed-owner.ts) ───────────────────────────────
-try {
-	(process as unknown as { loadEnvFile: (p: string) => void }).loadEnvFile('.env');
-} catch {
-	/* env may already be set */
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-	console.error('DATABASE_URL not set — run from project root with .env present');
-	process.exit(1);
-}
+// ── Load TEST env only (refuses to run against preview/prod) ───────────────
+import { TEST_DATABASE_URL as DATABASE_URL } from '../_shims/load-test-env.js';
 
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { fixturePath } from '../fixtures.js';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { eq } from 'drizzle-orm';
@@ -50,12 +39,11 @@ import { computeEnrichmentDelta } from '../../src/lib/server/enrichment.js';
 import { parseCSV, getProfile } from '../../src/lib/server/parsers/index.js';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const fixture = join(__dirname, '..', 'data', 'revolut_eur_20260810.csv');
+const fixture = fixturePath('revolut_eur_full-history.csv');
 // Same-minute fixture: three beers in the same minute, same amount, same description,
 // distinguished only by their seconds (HH:mm:ss — the precision the normalizer now keeps;
 // see parseDateField in parsers/normalizer.ts).
-const beersFixture = join(__dirname, '..', 'data', 'revolut_same_minute.csv');
+const beersFixture = fixturePath('revolut_eur_same-minute.csv');
 
 let passed = 0;
 let failed = 0;

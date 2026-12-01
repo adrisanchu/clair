@@ -9,6 +9,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import Amount from '$lib/components/Amount.svelte';
 	import CostGroupSelector from '$lib/components/CostGroupSelector.svelte';
+	import AiMark from '$lib/components/ai/AiMark.svelte';
 	import type { TxRow } from '$lib/server/db/queries';
 	import type { CostGroupRow } from '$lib/types';
 
@@ -63,6 +64,14 @@
 
 	const effectiveCategory = $derived(
 		tx ? (tx.categoryOverride ?? tx.category ?? tx.categoryAI ?? '—') : '—'
+	);
+	// Same provenance rule as the table chip (CategorySelector).
+	const aiSuggested = $derived(!!tx && !tx.categoryOverride && !tx.category && !!tx.categoryAI);
+	const aiUnsure = $derived(
+		!!tx && !tx.categoryOverride && !tx.category && !tx.categoryAI && tx.aiTagAttempted
+	);
+	const confidencePct = $derived(
+		tx?.categoryConfidence != null ? Math.round(tx.categoryConfidence * 100) : null
 	);
 
 	// Parsed amount for cash edits — NaN when the field is left blank/invalid.
@@ -241,7 +250,21 @@
 
 				<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
 					<dt class="text-text-tertiary">Category</dt>
-					<dd class="text-right text-text-secondary">{effectiveCategory}</dd>
+					<dd class="text-right text-text-secondary">
+						{effectiveCategory}
+						{#if aiSuggested}
+							<span class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary">
+								<AiMark size={9} />
+								Suggested by AI{#if confidencePct != null}
+									· <span class="font-mono tabular-nums">{confidencePct}%</span>{/if}
+							</span>
+						{:else if aiUnsure}
+							<span class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary">
+								<AiMark size={9} variant="unsure" />
+								AI wasn’t confident enough to pick one
+							</span>
+						{/if}
+					</dd>
 					<dt class="text-text-tertiary">Status</dt>
 					<dd class="text-right text-text-secondary capitalize">{tx.status}</dd>
 					{#if tx.fee > 0}

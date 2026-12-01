@@ -9,15 +9,13 @@
  *   - Same absolute amount
  *   - Booking date within ±3 days
  *
+ * Fails (exit 1) if a Revolut top-up (Recargas) loses its Bankinter counterpart or flag.
+ *
  * Run: npx tsx tests/transfer_counterpart/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { fixturePath } from '../fixtures.js';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
 
 const { parseXLSX, parseCSV, getProfile } = await import('../../src/lib/server/parsers/index.js');
 
@@ -25,12 +23,12 @@ const { parseXLSX, parseCSV, getProfile } = await import('../../src/lib/server/p
 
 const bankinterProfile = getProfile('bankinter_es');
 if (!bankinterProfile) throw new Error('bankinter_es profile not found');
-const bankinterBuffer = readFileSync(join(dataDir, 'bankinter_Q1-2026.xlsx'));
+const bankinterBuffer = readFileSync(fixturePath('bankinter_eur_q1-2026.xlsx'));
 const { rows: bankinterRows } = parseXLSX(bankinterBuffer, bankinterProfile);
 
 const revolutProfile = getProfile('revolut_eu');
 if (!revolutProfile) throw new Error('revolut_eu profile not found');
-const revolutCsvText = readFileSync(join(dataDir, 'revolut_2.csv'), 'utf-8');
+const revolutCsvText = readFileSync(fixturePath('revolut_eur_dedup-second.csv'), 'utf-8');
 const { rows: revolutRows } = parseCSV(revolutCsvText, revolutProfile);
 
 // ── Matching helpers ──────────────────────────────────────────────────────────
@@ -173,16 +171,32 @@ console.log(
 	`  Bankinter → Revolut : ${bankinterMatched} matched / ${bankinterUnmatched} unmatched`
 );
 console.log(`  Revolut → Bankinter : ${revolutMatched} matched / ${revolutUnmatched} unmatched`);
+const recargasWithMatch = revolutRecargas.filter(
+	(r) => findCounterparts(r, bankinterRows).length > 0
+).length;
+const recargasFlagged = revolutRecargas.filter((r) => r.isTransferCandidate).length;
 if (revolutRecargas.length > 0) {
-	const recargasWithMatch = revolutRecargas.filter(
-		(r) => findCounterparts(r, bankinterRows).length > 0
-	).length;
 	console.log(
 		`  Recargas (matches) : ${recargasWithMatch}/${revolutRecargas.length} have a bankinter counterpart`
 	);
-	const recargasFlagged = revolutRecargas.filter((r) => r.isTransferCandidate).length;
 	console.log(
 		`  Recargas flagged   : ${recargasFlagged}/${revolutRecargas.length} are isTransferCandidate`
 	);
 }
 console.log();
+
+// Unmatched candidates are expected (payroll, transfers to other banks…) and only reported.
+// What must hold: every Revolut top-up (Recargas) is flagged as a transfer and has its Bankinter
+// counterpart, and at least one pair matches in each direction.
+const failures = [
+	revolutRecargas.length === 0 && 'fixture has no Recargas rows',
+	recargasWithMatch !== revolutRecargas.length && 'a Recargas row has no Bankinter counterpart',
+	recargasFlagged !== revolutRecargas.length && 'a Recargas row is not flagged isTransferCandidate',
+	bankinterMatched === 0 && 'no Bankinter → Revolut match',
+	revolutMatched === 0 && 'no Revolut → Bankinter match'
+].filter(Boolean);
+if (failures.length > 0) {
+	console.error(` ✗ FAIL — ${failures.join('; ')}`);
+	process.exit(1);
+}
+console.log(' ✓ PASS — every top-up pairs with its Bankinter counterpart');

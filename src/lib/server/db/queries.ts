@@ -34,6 +34,24 @@ const excludeMovements = [
 	isNull(transactions.conversionCounterpartId)
 ];
 
+/**
+ * Candidate predicate for AI tagging — rows with no category from any source (user,
+ * bank file, or a previous AI guess), excluding movements and opening balances, which
+ * aren't real spend/income and shouldn't be categorised. `freshOnly` narrows to rows
+ * the AI has never answered for (see `aiTagAttemptedAt`). Shared by upload tagging,
+ * in-app re-tagging, the untagged counts and the "Untagged" filter tab.
+ */
+export function untaggedWhere({ freshOnly }: { freshOnly: boolean }) {
+	return [
+		isNull(transactions.categoryOverride),
+		isNull(transactions.category),
+		isNull(transactions.categoryAI),
+		...excludeMovements,
+		eq(transactions.isOpeningBalance, false),
+		...(freshOnly ? [isNull(transactions.aiTagAttemptedAt)] : [])
+	];
+}
+
 // ---------------------------------------------------------------------------
 // Rolling balance query
 // ---------------------------------------------------------------------------
@@ -215,7 +233,7 @@ export async function queryBreakdownTimeSeries(
 	return rows.map((r) => ({ bucket: r.bucket, label: r.label, net: parseFloat(r.net ?? '0') }));
 }
 
-export type TxFilter = 'all' | 'expenses' | 'transfers' | 'review';
+export type TxFilter = 'all' | 'expenses' | 'transfers' | 'review' | 'untagged';
 
 /** Restrict the ledger to the rows a single CSV upload inserted / updated / duplicated. */
 export type UploadOutcomeFilter = 'inserted' | 'updated' | 'duplicate';
@@ -256,6 +274,9 @@ export interface TxRow {
 	notes: string | null;
 	category: string | null; // raw bank-file value
 	categoryAI: string | null; // AI guess
+	categoryConfidence: number | null; // AI's confidence in categoryAI (0–1)
+	/** The AI has answered for this row (tagged, or skipped as low-confidence). */
+	aiTagAttempted: boolean;
 	categoryOverride: string | null; // human decision
 	costGroup: string | null; // cross-cutting cost bucket label
 	bankAccountId: string;
@@ -268,7 +289,7 @@ export interface TxRow {
 export interface TxQueryResult {
 	rows: TxRow[];
 	total: number;
-	counts: { all: number; expenses: number; transfers: number; review: number };
+	counts: { all: number; expenses: number; transfers: number; review: number; untagged: number };
 	page: number;
 	limit: number;
 }
@@ -355,7 +376,7 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 		return {
 			rows: [],
 			total: 0,
-			counts: { all: 0, expenses: 0, transfers: 0, review: 0 },
+			counts: { all: 0, expenses: 0, transfers: 0, review: 0, untagged: 0 },
 			page: 1,
 			limit
 		};
@@ -384,9 +405,12 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 
 	const baseWhere = and(inArray(transactions.bankAccountId, accessibleIds), uploadCondition);
 
+	// Same rule the AI tagger uses to pick candidates (no category, not a movement/opening row).
+	const untaggedCondition = and(...untaggedWhere({ freshOnly: false }));
+
 	// Opening balance is only visible in the 'all' tab.
 	// For 'expenses' we must explicitly exclude it (it could have a negative amount).
-	// For 'transfers' and 'review' it is naturally excluded by those conditions.
+	// For 'transfers', 'review' and 'untagged' it is naturally excluded by those conditions.
 	const filterCondition =
 		filter === 'expenses'
 			? and(
@@ -399,7 +423,9 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				? eq(transactions.isTransfer, true)
 				: filter === 'review'
 					? eq(transactions.status, 'review')
-					: undefined;
+					: filter === 'untagged'
+						? untaggedCondition
+						: undefined;
 
 	const pattern = `%${q.trim()}%`;
 	const searchCondition = q.trim()
@@ -443,6 +469,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				notes: transactions.notes,
 				category: transactions.category,
 				categoryAI: transactions.categoryAI,
+				categoryConfidence: transactions.categoryConfidence,
+				aiTagAttempted: sql<boolean>`${transactions.aiTagAttemptedAt} IS NOT NULL`,
 				categoryOverride: transactions.categoryOverride,
 				costGroup: transactions.costGroup,
 				bankAccountId: transactions.bankAccountId,
@@ -464,7 +492,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				allWithOpening: sql<number>`COUNT(*)::int`,
 				expenses: sql<number>`COUNT(*) FILTER (WHERE ${transactions.amount}::numeric < 0 AND NOT ${transactions.isTransfer} AND ${transactions.conversionCounterpartId} IS NULL AND NOT ${transactions.isOpeningBalance} AND ${transactions.status} = 'posted')::int`,
 				transfers: sql<number>`COUNT(*) FILTER (WHERE ${transactions.isTransfer})::int`,
-				review: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'review')::int`
+				review: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'review')::int`,
+				untagged: sql<number>`COUNT(*) FILTER (WHERE ${untaggedCondition})::int`
 			})
 			.from(transactions)
 			.where(countWhere)
@@ -474,7 +503,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 		all: countsResult[0]?.all ?? 0,
 		expenses: countsResult[0]?.expenses ?? 0,
 		transfers: countsResult[0]?.transfers ?? 0,
-		review: countsResult[0]?.review ?? 0
+		review: countsResult[0]?.review ?? 0,
+		untagged: countsResult[0]?.untagged ?? 0
 	};
 
 	// For 'all', use allWithOpening so pagination math is accurate when the
@@ -486,7 +516,9 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				? counts.expenses
 				: filter === 'transfers'
 					? counts.transfers
-					: counts.review;
+					: filter === 'review'
+						? counts.review
+						: counts.untagged;
 
 	return {
 		rows: rows.map((r) => ({
@@ -500,6 +532,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 						? parseFloat(r.amountEur as string)
 						: null,
 			exchangeRate: r.exchangeRate != null ? parseFloat(r.exchangeRate as string) : null,
+			categoryConfidence:
+				r.categoryConfidence != null ? parseFloat(r.categoryConfidence as string) : null,
 			status: r.status as 'pending' | 'posted' | 'review' | 'reverted',
 			isOpeningBalance: r.isOpeningBalance ?? false,
 			accountType: r.accountType ?? 'bank'

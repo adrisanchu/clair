@@ -1,14 +1,61 @@
-import { and, eq, isNull, isNotNull, desc } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, isNotNull, desc, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db/index.js';
 import { bankAccounts, categories, transactions } from '$lib/server/db/schema.js';
-import { isAiAvailable, tagBatch, type TagResult } from './tagger.js';
+import { untaggedWhere } from '$lib/server/db/queries.js';
+import { isAiAvailable, tagBatch, type TagItem, type TagResult } from './tagger.js';
 import { CONFIDENCE_LOW, TAG_BATCH_SIZE } from '$lib/constants/ai.js';
+
+type AbortReason = 'unconfigured' | 'api_error';
+
+export interface TagRowsResult {
+	tagged: number;
+	skipped: number;
+	/** Set when a batch's AI call failed — remaining rows were left untouched. */
+	aborted?: AbortReason;
+}
+
+export interface AutoTagChunkResult extends TagRowsResult {
+	processed: number;
+	/** Keyset cursor for the next chunk; null when there is nothing left to process. */
+	nextCursor: string | null;
+}
+
+// Columns needed to build a TagItem — shared by every candidate select.
+const candidateColumns = {
+	id: transactions.id,
+	description: transactions.description,
+	amount: transactions.amount,
+	currency: transactions.currency,
+	notes: transactions.notes,
+	creditorName: transactions.creditorName,
+	debtorName: transactions.debtorName
+};
+
+type CandidateRow = {
+	id: string;
+	description: string;
+	amount: string;
+	currency: string;
+	notes: string | null;
+	creditorName: string | null;
+	debtorName: string | null;
+};
+
+function toTagItem(tx: CandidateRow): TagItem {
+	return {
+		id: tx.id,
+		description: tx.description,
+		amount: parseFloat(tx.amount),
+		currency: tx.currency,
+		notes: tx.notes,
+		counterparty: tx.creditorName ?? tx.debtorName
+	};
+}
 
 /**
  * Auto-tags uncategorised transactions from a specific CSV upload.
- * Only processes transactions where `categoryOverride`, `category` (raw bank value)
- * and `categoryAI` are all null — so a row that already carries any category value
- * (human, bank-file, or a previous AI guess) is never re-tagged.
+ * Only processes rows matching `untaggedWhere` — so a row that already carries any
+ * category value (human, bank-file, or a previous AI guess) is never re-tagged.
  *
  * Returns { tagged, skipped } counts. Gracefully returns zeros when AI is unavailable.
  */
@@ -19,37 +66,92 @@ export async function autoTagUpload(
 	if (!isAiAvailable()) return { tagged: 0, skipped: 0 };
 
 	try {
-		return await _autoTagUpload(csvUploadId, workspaceId);
+		const rows = await db
+			.select(candidateColumns)
+			.from(transactions)
+			.where(
+				and(eq(transactions.csvUploadId, csvUploadId), ...untaggedWhere({ freshOnly: false }))
+			);
+
+		console.info(`[AI] autoTagUpload: upload=${csvUploadId} uncategorised=${rows.length}`);
+		const { tagged, skipped } = await tagRows(rows, workspaceId);
+		return { tagged, skipped };
 	} catch (err) {
 		console.error('[AI] autoTagUpload failed — import still succeeded:', err);
 		return { tagged: 0, skipped: 0 };
 	}
 }
 
-async function _autoTagUpload(
-	csvUploadId: string,
-	workspaceId: string
-): Promise<{ tagged: number; skipped: number }> {
-	// Find uncategorised transactions from this upload
-	const uncategorised = await db
-		.select({
-			id: transactions.id,
-			description: transactions.description,
-			amount: transactions.amount,
-			currency: transactions.currency
-		})
+/**
+ * Tags one chunk (≤ TAG_BATCH_SIZE) of already-stored untagged transactions, for the
+ * in-app "auto-tag" flow. The client drives the loop chunk by chunk with the returned
+ * keyset cursor, so each request stays well under serverless timeouts and the loop
+ * always terminates — even when skipped rows remain uncategorised.
+ *
+ * `includeAttempted: false` limits to rows the AI has never answered for (passive CTA);
+ * `true` also retries rows previously skipped as low-confidence (manual button).
+ */
+export async function autoTagChunk(opts: {
+	accountIds: string[];
+	workspaceId: string;
+	cursor: string | null;
+	includeAttempted: boolean;
+}): Promise<AutoTagChunkResult> {
+	const { accountIds, workspaceId, cursor, includeAttempted } = opts;
+	if (accountIds.length === 0) return { processed: 0, tagged: 0, skipped: 0, nextCursor: null };
+
+	const rows = await db
+		.select(candidateColumns)
 		.from(transactions)
 		.where(
 			and(
-				eq(transactions.csvUploadId, csvUploadId),
-				isNull(transactions.categoryOverride),
-				isNull(transactions.category),
-				isNull(transactions.categoryAI)
+				inArray(transactions.bankAccountId, accountIds),
+				...untaggedWhere({ freshOnly: !includeAttempted }),
+				cursor ? gt(transactions.id, cursor) : undefined
 			)
+		)
+		.orderBy(transactions.id)
+		.limit(TAG_BATCH_SIZE);
+
+	if (rows.length === 0) return { processed: 0, tagged: 0, skipped: 0, nextCursor: null };
+
+	const result = await tagRows(rows, workspaceId);
+	if (result.aborted) return { ...result, processed: 0, nextCursor: cursor };
+	return {
+		...result,
+		processed: rows.length,
+		nextCursor: rows.length < TAG_BATCH_SIZE ? null : rows[rows.length - 1].id
+	};
+}
+
+/**
+ * Untagged counts for the given accounts: `total` (every candidate) and `fresh`
+ * (never answered by the AI — what the passive CTA offers).
+ */
+export async function countUntagged(accountIds: string[]): Promise<{ total: number; fresh: number }> {
+	if (accountIds.length === 0) return { total: 0, fresh: 0 };
+
+	const [row] = await db
+		.select({
+			total: sql<number>`COUNT(*)::int`,
+			fresh: sql<number>`COUNT(*) FILTER (WHERE ${transactions.aiTagAttemptedAt} IS NULL)::int`
+		})
+		.from(transactions)
+		.where(
+			and(inArray(transactions.bankAccountId, accountIds), ...untaggedWhere({ freshOnly: false }))
 		);
 
-	console.info(`[AI] autoTagUpload: upload=${csvUploadId} uncategorised=${uncategorised.length}`);
-	if (uncategorised.length === 0) return { tagged: 0, skipped: 0 };
+	return { total: row?.total ?? 0, fresh: row?.fresh ?? 0 };
+}
+
+/**
+ * Shared tagging engine: sends rows to the AI in TAG_BATCH_SIZE batches and persists
+ * results. Writes are guarded so a category set by the user (or anything else) between
+ * select and write is never overwritten. Every row in a batch the model answered gets
+ * `aiTagAttemptedAt`; a failed batch aborts the run and leaves its rows untouched.
+ */
+async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRowsResult> {
+	if (rows.length === 0) return { tagged: 0, skipped: 0 };
 
 	// Load workspace category names
 	const workspaceCategories = await db
@@ -58,8 +160,8 @@ async function _autoTagUpload(
 		.where(eq(categories.workspaceId, workspaceId));
 
 	const categoryNames = workspaceCategories.map((c) => c.name);
-	console.info(`[AI] autoTagUpload: workspace=${workspaceId} categories=${categoryNames.length}`);
-	if (categoryNames.length === 0) return { tagged: 0, skipped: uncategorised.length };
+	console.info(`[AI] tagRows: workspace=${workspaceId} categories=${categoryNames.length}`);
+	if (categoryNames.length === 0) return { tagged: 0, skipped: rows.length };
 
 	// Build few-shot examples from recent user corrections
 	const fewShot = await buildFewShotExamples(workspaceId);
@@ -68,39 +170,56 @@ async function _autoTagUpload(
 	let skipped = 0;
 
 	// Process in batches
-	for (let i = 0; i < uncategorised.length; i += TAG_BATCH_SIZE) {
-		const batch = uncategorised.slice(i, i + TAG_BATCH_SIZE);
-		const items = batch.map((tx) => ({
-			id: tx.id,
-			description: tx.description,
-			amount: parseFloat(tx.amount),
-			currency: tx.currency
-		}));
+	for (let i = 0; i < rows.length; i += TAG_BATCH_SIZE) {
+		const batch = rows.slice(i, i + TAG_BATCH_SIZE);
 
 		console.info(`[AI] tagBatch: sending batch of ${batch.length} transactions`);
-		const results = await tagBatch(items, categoryNames, fewShot);
-		console.info(`[AI] tagBatch: received ${results.length} results`);
-		const resultMap = new Map<string, TagResult>(results.map((r) => [r.id, r]));
+		const outcome = await tagBatch(batch.map(toTagItem), categoryNames, fewShot);
+		if (!outcome.ok) {
+			console.warn(`[AI] tagBatch: aborted (${outcome.reason}) — ${rows.length - i} rows left untouched`);
+			return { tagged, skipped, aborted: outcome.reason };
+		}
+		console.info(`[AI] tagBatch: received ${outcome.results.length} results`);
+		const resultMap = new Map<string, TagResult>(outcome.results.map((r) => [r.id, r]));
 
-		for (const tx of batch) {
-			const result = resultMap.get(tx.id);
-			if (!result || result.confidence < CONFIDENCE_LOW) {
-				skipped++;
-				continue;
+		await db.transaction(async (tx) => {
+			for (const row of batch) {
+				const result = resultMap.get(row.id);
+				if (!result || result.confidence < CONFIDENCE_LOW) {
+					skipped++;
+					continue;
+				}
+
+				const updated = await tx
+					.update(transactions)
+					.set({
+						categoryAI: result.category,
+						categoryConfidence: result.confidence.toFixed(3),
+						...(result.isTransfer ? { isTransfer: true } : {})
+					})
+					.where(
+						and(
+							eq(transactions.id, row.id),
+							isNull(transactions.categoryOverride),
+							isNull(transactions.category),
+							isNull(transactions.categoryAI)
+						)
+					)
+					.returning({ id: transactions.id });
+				if (updated.length > 0) tagged++;
+				else skipped++;
 			}
 
-			await db
+			await tx
 				.update(transactions)
-				.set({
-					categoryAI: result.category,
-					categoryConfidence: result.confidence.toFixed(3),
-					...(result.isTransfer && result.confidence >= CONFIDENCE_LOW
-						? { isTransfer: true }
-						: {})
-				})
-				.where(eq(transactions.id, tx.id));
-			tagged++;
-		}
+				.set({ aiTagAttemptedAt: new Date() })
+				.where(
+					inArray(
+						transactions.id,
+						batch.map((r) => r.id)
+					)
+				);
+		});
 	}
 
 	return { tagged, skipped };

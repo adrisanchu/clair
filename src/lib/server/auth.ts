@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { getRequestEvent } from '$app/server';
+import { env } from '$env/dynamic/private';
 import { db } from '$lib/server/db';
 import { authUser, authSession, authAccount, authVerification } from './db/auth.schema';
 
@@ -31,6 +32,12 @@ export const auth = betterAuth({
 			workspaceId: { type: 'string', required: false, input: false },
 			role: { type: 'string', required: false, defaultValue: 'member', input: false }
 		}
+	},
+
+	// Browsers scope cookies by host, not port, so `npm run dev` (:5173) and `npm run dev:test`
+	// (:5174) would overwrite each other's session cookie. Test mode sets its own prefix.
+	advanced: {
+		cookiePrefix: env.AUTH_COOKIE_PREFIX || 'better-auth'
 	},
 
 	plugins: [

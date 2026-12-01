@@ -61,7 +61,7 @@ async function verifyRevolutPhone() {
 
 	// Full parse of the phone export with the standard profile hint.
 	const { result } = await uploadAndParse(
-		fileFrom('tests/data/revolut_from_phone.csv'),
+		fileFrom('tests/data/revolut_eur_mobile-mojibake.csv'),
 		'revolut_eu'
 	);
 	const { rows, skippedCount } = result;
@@ -83,7 +83,7 @@ async function verifyRevolutPhone() {
 	);
 
 	// No regression: a clean (correctly-encoded) Revolut file keeps its accents.
-	const clean = await uploadAndParse(fileFrom('tests/data/revolut_VND.csv'), 'revolut_eu');
+	const clean = await uploadAndParse(fileFrom('tests/data/revolut_vnd_clean.csv'), 'revolut_eu');
 	check('clean file still parses', clean.result.rows.length > 0);
 	check(
 		'clean file preserves accented description',

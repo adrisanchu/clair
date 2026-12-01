@@ -1,0 +1,1 @@
+ALTER TABLE "core"."transactions" ADD COLUMN "ai_tag_attempted_at" timestamp;

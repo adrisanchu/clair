@@ -7,35 +7,22 @@
  * the detector, asserts, and everything is cleaned up on exit.
  *
  * The natural pair in the fixtures:
- *   - SEK anchor : +2162.60 SEK "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_SEK.csv
- *   - EUR funder : −200.00 EUR "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_2.csv
+ *   - SEK anchor : +2162.60 SEK "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_sek_conversion.csv
+ *   - EUR funder : −200.00 EUR "Conversión a SEK" (Cambio, flagged) 2026-03-27  ← revolut_eur_dedup-second.csv
  *   → rate 2162.60 / 200 = 10.813
  *
- * Run (against the isolated test DB — never dev):
- *   docker compose -f compose.test.yaml up -d
- *   TSX_TSCONFIG_PATH=tests/_shims/tsconfig.tsx.json \
- *     DATABASE_URL="postgres://root:mysecretpassword@localhost:5433/local" \
- *     npx tsx tests/multiple_currencies/run.ts
+ * Run (test DB only — env comes from .env.test via tests/_shims/load-test-env.ts):
+ *   TSX_TSCONFIG_PATH=tests/_shims/tsconfig.tsx.json npx tsx tests/multiple_currencies/run.ts
  *
  * The TSX_TSCONFIG_PATH shim aliases SvelteKit's `$env/dynamic/private` so the real
  * db-coupled detector loads under tsx (see tests/_shims/).
  */
 
-try {
-	(process as unknown as { loadEnvFile: (p: string) => void }).loadEnvFile('.env');
-} catch {
-	/* env may already be set */
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-	console.error('DATABASE_URL not set — run from project root with .env present');
-	process.exit(1);
-}
+// ── Load TEST env only (refuses to run against preview/prod) ───────────────
+import { TEST_DATABASE_URL as DATABASE_URL } from '../_shims/load-test-env.js';
 
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { fixturePath } from '../fixtures.js';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -47,8 +34,6 @@ import {
 } from '../../src/lib/server/currency-converter.js';
 import { queryCategoryBreakdown } from '../../src/lib/server/db/queries.js';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 let passed = 0;
 let failed = 0;
@@ -75,11 +60,11 @@ const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
 const sekRows = parseCSV(
-	readFileSync(join(__dirname, 'data', 'revolut_SEK.csv'), 'utf-8'),
+	readFileSync(fixturePath('revolut_sek_conversion.csv'), 'utf-8'),
 	profile
 ).rows;
 const eurRows = parseCSV(
-	readFileSync(join(__dirname, '..', 'transfer_counterpart', 'data', 'revolut_2.csv'), 'utf-8'),
+	readFileSync(fixturePath('revolut_eur_dedup-second.csv'), 'utf-8'),
 	profile
 ).rows;
 

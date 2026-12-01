@@ -11,18 +11,14 @@
  * Run: npx tsx tests/fees/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
+import { fixturePath } from '../fixtures.js';
 
 const { parseCSV, getProfile } = await import('../../src/lib/server/parsers/index.js');
 
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const csvText = readFileSync(join(dataDir, 'revolut-fake-fees-and-returned.csv'), 'utf8');
+const csvText = readFileSync(fixturePath('revolut_jpy_fake-fees-and-states.csv'), 'utf8');
 const { rows, skippedCount, errors } = parseCSV(csvText, profile);
 
 let failures = 0;

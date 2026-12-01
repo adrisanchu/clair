@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import * as Popover from '$lib/components/ui/popover';
 	import { Badge } from '$lib/components/ui/badge';
+	import AiMark from '$lib/components/ai/AiMark.svelte';
 	import { cn } from '$lib/utils';
 	import type { CategoryRow } from '$lib/types';
 
@@ -8,16 +10,42 @@
 		txId: string;
 		category: string | null; // raw bank-file value
 		categoryAI?: string | null; // AI guess
+		categoryConfidence?: number | null; // AI's confidence in categoryAI (0–1)
+		aiTagAttempted?: boolean; // AI has answered for this row (tagged or skipped)
 		categoryOverride: string | null; // human decision
 		categories: CategoryRow[];
 	}
-	let { txId, category, categoryAI = null, categoryOverride, categories }: Props = $props();
+	let {
+		txId,
+		category,
+		categoryAI = null,
+		categoryConfidence = null,
+		aiTagAttempted = false,
+		categoryOverride,
+		categories
+	}: Props = $props();
 
 	let open = $state(false);
 	let pending = $state(false);
 	let localOverride = $state(categoryOverride);
 
 	const effective = $derived(localOverride ?? category ?? categoryAI);
+
+	// Where the shown category comes from. Only an AI-sourced one gets the spark: the user's
+	// choice and the bank file's own value are both "real" data, the AI guess is a suggestion.
+	const aiSuggested = $derived(!localOverride && !category && !!categoryAI);
+	// AI looked at this row but wasn't confident enough to assign anything.
+	const aiUnsure = $derived(!effective && aiTagAttempted);
+	const confidencePct = $derived(
+		categoryConfidence != null ? Math.round(categoryConfidence * 100) : null
+	);
+	const hint = $derived(
+		aiSuggested
+			? `Suggested by AI${confidencePct != null ? ` · ${confidencePct}% confident` : ''} — click to confirm or change`
+			: aiUnsure
+				? 'AI wasn’t confident enough to pick a category — click to choose one'
+				: undefined
+	);
 
 	const effectiveCat = $derived(categories.find((c) => c.name === effective) ?? null);
 
@@ -40,6 +68,8 @@
 			});
 			if (res.ok) {
 				localOverride = name;
+				// Keep the Untagged count / Auto-tag button in sync (layout load only — cheap).
+				invalidate('app:untagged');
 			}
 		} finally {
 			pending = false;
@@ -55,31 +85,73 @@
 			pending && 'opacity-50'
 		)}
 		disabled={pending}
+		title={hint}
 	>
-		{#if effectiveCat}
-			<Badge
-				class="max-w-full min-w-0 shrink truncate px-1 text-[10px] font-medium transition-opacity group-hover:opacity-70 md:px-2 md:text-[11px]"
-				style="background-color: {effectiveCat.color}26; color: {effectiveCat.color}; border-color: {effectiveCat.color}40;"
+		{#if effective}
+			<!-- Wrapper (not the truncating Badge) anchors the corner spark so it isn't clipped. -->
+			<span class="relative inline-flex max-w-full min-w-0">
+				{#if effectiveCat}
+					<Badge
+						class="max-w-full min-w-0 shrink truncate px-1 text-[10px] font-medium transition-opacity group-hover:opacity-70 md:px-2 md:text-[11px]"
+						style="background-color: {effectiveCat.color}26; color: {effectiveCat.color}; border-color: {effectiveCat.color}40;"
+					>
+						{effective}
+					</Badge>
+				{:else}
+					<Badge
+						variant="secondary"
+						class="max-w-full min-w-0 shrink truncate px-1 text-[10px] font-medium transition-opacity group-hover:opacity-70 md:px-2 md:text-[11px]"
+					>
+						{effective}
+					</Badge>
+				{/if}
+				{#if aiSuggested}
+					<AiMark size={9} halo class="pointer-events-none absolute -top-1 -right-1" />
+					<span class="sr-only">(suggested by AI)</span>
+				{/if}
+			</span>
+		{:else if aiUnsure}
+			<span
+				class="flex items-center gap-1 text-text-tertiary transition-colors group-hover:text-text-secondary"
 			>
-				{effective}
-			</Badge>
-		{:else if effective}
-			<Badge
-				variant="secondary"
-				class="max-w-full min-w-0 shrink truncate px-1 text-[10px] font-medium transition-opacity group-hover:opacity-70 md:px-2 md:text-[11px]"
-			>
-				{effective}
-			</Badge>
+				—
+				<AiMark size={9} variant="unsure" />
+				<span class="sr-only">AI couldn’t pick a category</span>
+			</span>
 		{:else}
 			<span class="text-text-tertiary transition-colors group-hover:text-text-secondary">—</span>
 		{/if}
 	</Popover.Trigger>
 
 	<Popover.Content
-		class="z-50 max-h-72 w-52 gap-1 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-md"
+		class="z-50 max-h-72 w-56 gap-1 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-md"
 		align="start"
 		sideOffset={4}
 	>
+		<!-- AI provenance: explain the spark and offer a one-click confirm -->
+		{#if aiSuggested && categoryAI}
+			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-secondary">
+				<AiMark size={10} />
+				<span class="min-w-0 flex-1 truncate">
+					AI suggested{#if confidencePct != null}
+						<span class="ml-1 font-mono text-text-tertiary tabular-nums">{confidencePct}%</span>{/if}
+				</span>
+				<button
+					onclick={() => select(categoryAI)}
+					class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-primary-600 outline-none hover:bg-primary-50 focus-visible:ring-1 focus-visible:ring-primary-400"
+				>
+					Confirm
+				</button>
+			</div>
+			<div class="-mx-1 my-1 h-px bg-border"></div>
+		{:else if aiUnsure}
+			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-tertiary">
+				<AiMark size={10} variant="unsure" />
+				<span class="min-w-0 truncate">AI unsure — pick one</span>
+			</div>
+			<div class="-mx-1 my-1 h-px bg-border"></div>
+		{/if}
+
 		<!-- Clear option — only shown when there's something to clear -->
 		{#if effective}
 			<button

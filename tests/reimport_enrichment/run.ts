@@ -16,18 +16,8 @@
  * Requires: docker compose up -d && a seeded user (npm run db:seed).
  */
 
-// ── Load .env (same trick as seed-owner.ts) ───────────────────────────────
-try {
-	(process as unknown as { loadEnvFile: (p: string) => void }).loadEnvFile('.env');
-} catch {
-	/* env may already be set */
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-	console.error('DATABASE_URL not set — run from project root with .env present');
-	process.exit(1);
-}
+// ── Load TEST env only (refuses to run against preview/prod) ───────────────
+import { TEST_DATABASE_URL as DATABASE_URL } from '../_shims/load-test-env.js';
 
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';

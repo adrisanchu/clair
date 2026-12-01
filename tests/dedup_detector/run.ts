@@ -1,18 +1,14 @@
 #!/usr/bin/env tsx
 /**
  * Dedup simulation test.
- * Parses revolut_1.csv (first upload) and revolut_2.csv (second upload),
+ * Parses revolut_eur_dedup-first.csv (first upload) and revolut_eur_dedup-second.csv (second upload),
  * then simulates the classifyRow logic in memory to show exactly what
  * action would be taken for each row in the second file.
  *
  * Run: npx tsx tests/dedup_detector/run.ts
  */
 import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, 'data');
+import { fixturePath } from '../fixtures.js';
 
 // ── Import parser using relative paths (no $lib alias) ────────────────────
 const { parseCSV } = await import('../../src/lib/server/parsers/index.js');
@@ -21,8 +17,8 @@ const { getProfile } = await import('../../src/lib/server/parsers/index.js');
 const profile = getProfile('revolut_eu');
 if (!profile) throw new Error('revolut_eu profile not found');
 
-const csv1 = readFileSync(join(dataDir, 'revolut_1.csv'), 'utf-8');
-const csv2 = readFileSync(join(dataDir, 'revolut_2.csv'), 'utf-8');
+const csv1 = readFileSync(fixturePath('revolut_eur_dedup-first.csv'), 'utf-8');
+const csv2 = readFileSync(fixturePath('revolut_eur_dedup-second.csv'), 'utf-8');
 
 const r1 = parseCSV(csv1, profile);
 const r2 = parseCSV(csv2, profile);
@@ -69,7 +65,7 @@ function amountEq(a: number, b: number) {
 }
 
 console.log('\n══════════════════════════════════════════════════════════════');
-console.log(' DEDUP SIMULATION — revolut_2 rows against revolut_1');
+console.log(' DEDUP SIMULATION — revolut_eur_dedup-second rows against revolut_eur_dedup-first');
 console.log('══════════════════════════════════════════════════════════════');
 console.log(' action           date         amount     description');
 console.log('──────────────────────────────────────────────────────────────');
@@ -126,3 +122,17 @@ console.log(
 	` insert: ${counts.insert}  skip: ${counts.skip}  update_status: ${counts.update_status}  update_desc: ${counts.update_desc}  review: ${counts.review}`
 );
 console.log();
+
+// Pinned to the dedup-first/second fixture pair: 12 new rows, 10 exact re-imports, 4 that
+// settled from pending → posted, and nothing ambiguous. Update if the fixtures change.
+const EXPECTED = { insert: 12, skip: 10, update_status: 4, update_desc: 0, review: 0 };
+const drift = (Object.keys(EXPECTED) as (keyof typeof EXPECTED)[]).filter(
+	(k) => counts[k] !== EXPECTED[k]
+);
+if (drift.length > 0) {
+	console.error(
+		` ✗ FAIL — expected ${JSON.stringify(EXPECTED)}, got ${JSON.stringify(counts)}`
+	);
+	process.exit(1);
+}
+console.log(' ✓ PASS — classification matches the expected dedup outcome');
