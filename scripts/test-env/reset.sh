@@ -75,7 +75,8 @@ echo "→ Summary"
 docker exec clair_db_test psql -U root -d local -c "
 SELECT b.display_name AS account, b.currency, count(t.id) AS txs,
        count(t.id) FILTER (WHERE COALESCE(t.category_override, t.category, t.category_ai) IS NULL) AS no_category,
-       count(t.id) FILTER (WHERE t.category_ai IS NOT NULL) AS ai_tagged
+       count(t.id) FILTER (WHERE t.category_ai IS NOT NULL) AS ai_tagged,
+       count(t.id) FILTER (WHERE t.cost_group IS NOT NULL) AS cost_grouped
 FROM core.bank_accounts b LEFT JOIN core.transactions t ON t.bank_account_id = b.id
 GROUP BY b.id ORDER BY b.created_at;"
 

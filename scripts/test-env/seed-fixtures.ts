@@ -85,6 +85,30 @@ const ACCOUNTS: AccountSpec[] = [
 	{ displayName: 'Wallet', accountType: 'cash', currency: 'EUR', files: [] }
 ];
 
+// Cost groups built around the trips the fixtures actually contain, so the cost-group views,
+// filters and exports have realistic data. A rule picks rows by account (display name) and an
+// optional accounting-date window; transfers and conversion legs are never assigned.
+// "Vietnam trip 2025" spans two accounts (VND card + EUR card during the trip) on purpose, and
+// "Wedding gifts" stays empty to cover the zero-transactions state.
+type CostGroupSpec = {
+	name: string;
+	color: string;
+	rules: { account: string; from?: string; to?: string }[];
+};
+const COST_GROUPS: CostGroupSpec[] = [
+	{
+		name: 'Vietnam trip 2025',
+		color: '#f97316',
+		rules: [
+			{ account: 'Revolut (VND)' },
+			{ account: 'Rev', from: '2025-08-28', to: '2025-09-06' }
+		]
+	},
+	{ name: 'Stockholm 2026', color: '#2563eb', rules: [{ account: 'Revolut (SEK)' }] },
+	{ name: 'Japan 2026', color: '#dc2626', rules: [{ account: 'Revolut (JPY)' }] },
+	{ name: 'Wedding gifts', color: '#9333ea', rules: [] }
+];
+
 const TEST_USER = { email: 'test@test.com', password: 'test1234' };
 
 const args = Object.fromEntries(
@@ -160,8 +184,10 @@ await signIn();
 console.log(`  signed in as ${TEST_USER.email}`);
 
 let failures = 0;
+const accountIds = new Map<string, string>();
 for (const spec of ACCOUNTS) {
 	const id = await createAccount(spec);
+	accountIds.set(spec.displayName, id);
 	console.log(`  ▸ ${spec.displayName} (${spec.accountType}, ${spec.currency})`);
 	for (const file of spec.files) {
 		if (!existsSync(file)) {
@@ -177,4 +203,59 @@ for (const spec of ACCOUNTS) {
 if (failures > 0) {
 	console.error(`\n  ${failures} fixture import(s) failed.`);
 	process.exit(1);
+}
+
+// ── Cost groups ──────────────────────────────────────────────────────────────
+
+type TxListRow = {
+	id: string;
+	accountingDate: string;
+	isTransfer: boolean;
+	isConversionLeg: boolean;
+};
+
+async function listAccountTransactions(accountId: string): Promise<TxListRow[]> {
+	const all: TxListRow[] = [];
+	for (let page = 1; ; page++) {
+		const res = await api(`/api/transactions?accountId=${accountId}&page=${page}`);
+		if (!res.ok) throw new Error(`list transactions failed: ${res.status}`);
+		const { rows, limit } = (await res.json()) as { rows: TxListRow[]; limit: number };
+		all.push(...rows);
+		if (rows.length < limit) return all;
+	}
+}
+
+console.log('  ▸ Cost groups');
+for (const group of COST_GROUPS) {
+	const created = await api('/api/settings/cost-groups', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ name: group.name, color: group.color })
+	});
+	if (!created.ok) throw new Error(`create cost group "${group.name}" failed: ${created.status} ${await created.text()}`);
+
+	let assigned = 0;
+	for (const rule of group.rules) {
+		const accountId = accountIds.get(rule.account);
+		if (!accountId) throw new Error(`cost group "${group.name}": unknown account "${rule.account}"`);
+		const rows = (await listAccountTransactions(accountId)).filter((r) => {
+			const day = r.accountingDate.slice(0, 10);
+			return (
+				!r.isTransfer &&
+				!r.isConversionLeg &&
+				(!rule.from || day >= rule.from) &&
+				(!rule.to || day <= rule.to)
+			);
+		});
+		for (const row of rows) {
+			const res = await api(`/api/transactions/${row.id}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ costGroup: group.name })
+			});
+			if (!res.ok) throw new Error(`assign "${group.name}" to ${row.id} failed: ${res.status}`);
+			assigned++;
+		}
+	}
+	console.log(`      ✓ ${group.name} — ${assigned} transaction(s)`);
 }
