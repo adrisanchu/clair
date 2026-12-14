@@ -6,6 +6,7 @@
  *  B. The Transactions "Expenses" tab (list + tab count) only shows expense-kind rows:
  *     a fund purchase in an investment category (or an inheriting subcategory) is not an
  *     expense; an uncategorised or unmapped negative row still is.
+ *  C. queryNetInvested: per-account purchases − sales of investment-kind rows (cost basis).
  *
  * Creates its own categories + account in the seeded test workspace and removes them after.
  *
@@ -19,7 +20,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
-const { queryTransactions } = await import('../../src/lib/server/db/queries.js');
+const { queryTransactions, queryNetInvested } = await import('../../src/lib/server/db/queries.js');
 
 const client = postgres(DATABASE_URL);
 const schema = await import('../../src/lib/server/db/schema.js');
@@ -126,6 +127,21 @@ try {
 	);
 	check('Expenses tab count matches the list', result.counts.expenses === 3, `count=${result.counts.expenses}`);
 	check('"All" still lists every row', result.counts.all === 6, `all=${result.counts.all}`);
+
+	// ── C. Net invested per account ─────────────────────────────────────────
+	console.log('\n── C. net invested per account ──────────────────────────────');
+	const netInvested = await queryNetInvested([account.id]);
+	// −(−1000 − 500 + 8.9): the +8.9 sits on the investment parent, so it counts as a sale.
+	const ni = netInvested.get(account.id);
+	check(
+		'net invested = purchases − sales of investment-kind rows',
+		ni !== undefined && Math.abs(ni - 1491.1) < 1e-6,
+		String(ni)
+	);
+	check(
+		'accounts with no investment rows are absent',
+		(await queryNetInvested(['00000000-0000-0000-0000-000000000000'])).size === 0
+	);
 } finally {
 	if (accountId) {
 		await db.delete(transactions).where(eq(transactions.bankAccountId, accountId));

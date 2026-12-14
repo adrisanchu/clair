@@ -12,6 +12,8 @@
 		eurPartial?: boolean;
 		size?: 'lg' | '2xl';
 		colorize?: boolean;
+		/** EUR moved into investments from this account (purchases − sales); shown when non-zero. */
+		netInvested?: number;
 	}
 
 	let {
@@ -20,7 +22,8 @@
 		balanceEur,
 		eurPartial = false,
 		size = 'lg',
-		colorize = true
+		colorize = true,
+		netInvested = 0
 	}: Props = $props();
 
 	const isForeign = $derived(currency !== PRIMARY_CURRENCY);
@@ -41,6 +44,19 @@
 			{#if eurPartial}
 				<span title="Some transactions have no exchange rate yet">· partial</span>
 			{/if}
+		</p>
+	{/if}
+	{#if Math.abs(netInvested) >= 0.005}
+		<!-- The balance is the cash left; this is what moved into funds/stocks (cost basis). -->
+		<p class="mt-0.5 flex items-center gap-1 text-xs text-text-tertiary">
+			<span>Invested</span>
+			<Amount
+				value={netInvested}
+				currency={PRIMARY_CURRENCY}
+				size="xs"
+				colorize={false}
+				showSign={netInvested < 0}
+			/>
 		</p>
 	{/if}
 </div>

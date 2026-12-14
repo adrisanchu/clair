@@ -13,6 +13,8 @@ import {
 	buildCategoryBreakdown,
 	buildCostGroupDetail,
 	buildTimeSeries,
+	buildInvestmentSeries,
+	bucketStart,
 	defaultSelectedSeries,
 	rangeStart,
 	RANGE_KEYS,
@@ -74,12 +76,14 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const selectedCg = cgParam ?? groupNames[0] ?? null;
 
 	// ── Aggregations (parallel) ────────────────────────────────────────────────
-	const [donutSums, tsRows, cgSums] = await Promise.all([
+	const [donutSums, tsRows, cgSums, allTimeCategoryRows] = await Promise.all([
 		queryCategoryBreakdown(accessibleIds, { start }),
 		queryBreakdownTimeSeries(accessibleIds, dimension, granularity, { start }),
 		selectedCg
 			? queryCategoryBreakdown(accessibleIds, { start, costGroup: selectedCg })
-			: Promise.resolve([])
+			: Promise.resolve([]),
+		// Unbounded: the investments view shows running totals, so it needs pre-window history.
+		queryBreakdownTimeSeries(accessibleIds, 'category', granularity)
 	]);
 
 	// ── Transforms → final render shapes ───────────────────────────────────────
@@ -97,6 +101,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const costGroupDetail = buildCostGroupDetail(cgSums, catLite);
 
+	const investments = buildInvestmentSeries(
+		allTimeCategoryRows,
+		catLite,
+		start ? bucketStart(start, granularity) : null
+	);
+
 	return {
 		range,
 		granularity,
@@ -106,6 +116,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		selectedSeries,
 		costGroups: groupNames,
 		selectedCostGroup: selectedCg,
-		costGroupDetail
+		costGroupDetail,
+		investments
 	};
 };

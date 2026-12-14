@@ -7,6 +7,7 @@ import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { getAllProfiles } from '$lib/server/parsers/index.js';
 import { getUnresolvedFxAccounts } from '$lib/server/currency-converter.js';
 import { getEurBalances } from '$lib/server/balance.js';
+import { queryNetInvested } from '$lib/server/db/queries.js';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) error(401);
@@ -50,9 +51,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 					.groupBy(bankAccounts.id)
 					.orderBy(bankAccounts.createdAt);
 
-	const [unresolvedFx, eurBalances] = await Promise.all([
+	const [unresolvedFx, eurBalances, netInvested] = await Promise.all([
 		user?.workspaceId ? getUnresolvedFxAccounts(user.workspaceId) : Promise.resolve([]),
-		getEurBalances(accounts.map((a) => a.id))
+		getEurBalances(accounts.map((a) => a.id)),
+		queryNetInvested(accounts.map((a) => a.id))
 	]);
 
 	return {
@@ -61,6 +63,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			currentBalance: parseFloat(a.currentBalance),
 			balanceEur: eurBalances.get(a.id)?.balanceEur ?? 0,
 			eurPartial: eurBalances.get(a.id)?.eurPartial ?? false,
+			netInvested: netInvested.get(a.id) ?? 0,
 			isOwner: a.ownerUserId === locals.user!.id
 		})),
 		profiles: getAllProfiles().map((p) => ({

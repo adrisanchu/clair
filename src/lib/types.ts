@@ -46,6 +46,8 @@ export interface Account {
 	balanceEur: number;
 	/** Some foreign rows have no EUR value yet, so `balanceEur` is incomplete. */
 	eurPartial: boolean;
+	/** EUR moved into investment-kind categories from this account (purchases − sales); 0 if none. */
+	netInvested?: number;
 	txCount: number;
 	lastUploadedAt: Date | string | null;
 }

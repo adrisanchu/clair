@@ -203,6 +203,29 @@ export interface BreakdownTimeSum {
  * Raw sums only — parent rollup, income exclusion and sign flip happen in `$lib/insights.ts`
  * so the same rows feed both the donut and the cost-group detail list.
  */
+/**
+ * Net EUR moved into investments per account: −(signed sum) of posted, non-movement,
+ * non-opening rows whose effective kind is `investment` (purchases − sales, i.e. cost
+ * basis). Accounts with no such rows are absent from the map.
+ */
+export async function queryNetInvested(accountIds: string[]): Promise<Map<string, number>> {
+	if (accountIds.length === 0) return new Map();
+	const rows = await db
+		.select({ bankAccountId: transactions.bankAccountId, net: eurSumSql })
+		.from(transactions)
+		.where(
+			and(
+				inArray(transactions.bankAccountId, accountIds),
+				...excludeMovements,
+				eq(transactions.isOpeningBalance, false),
+				eq(transactions.status, 'posted'),
+				sql`${effectiveKindSql} = 'investment'`
+			)
+		)
+		.groupBy(transactions.bankAccountId);
+	return new Map(rows.map((r) => [r.bankAccountId, -parseFloat(r.net ?? '0')]));
+}
+
 export async function queryCategoryBreakdown(
 	accessibleIds: string[],
 	opts: InsightsWindow & { costGroup?: string } = {}
