@@ -18,13 +18,15 @@ import { detectAdaptiveProfile, detectEncoding, repairMojibake } from './detecto
 import { revolut_eu, REVOLUT_EU_HEADER_FINGERPRINT } from './profiles/revolut_eu.js';
 import { bankinter_es, BANKINTER_ES_HEADER_FINGERPRINT } from './profiles/bankinter_es.js';
 import { caixabank_es, CAIXABANK_ES_HEADER_FINGERPRINT } from './profiles/caixabank_es.js';
+import { myinvestor_es, MYINVESTOR_ES_HEADER_FINGERPRINT } from './profiles/myinvestor_es.js';
 
 // ─── Profile registry ──────────────────────────────────────────────────────
 
 const PROFILES: Record<string, BankParserProfile> = {
 	revolut_eu,
 	bankinter_es,
-	caixabank_es
+	caixabank_es,
+	myinvestor_es
 };
 
 export function getProfile(bankProfileId: string): BankParserProfile | null {
@@ -43,13 +45,20 @@ export function getAllProfiles(): BankParserProfile[] {
  * Returns the profileId string or null if no match.
  */
 export function detectProfile(csvText: string): string | null {
-	const firstLine = csvText.split('\n')[0]?.trim() ?? '';
-	// Fast path: exact match
-	if (firstLine === REVOLUT_EU_HEADER_FINGERPRINT) return 'revolut_eu';
-	// Fuzzy: all required fingerprint columns present (handles extra columns)
-	const headers = firstLine.split(',').map((h) => h.trim());
-	const required = REVOLUT_EU_HEADER_FINGERPRINT.split(',').map((h) => h.trim());
-	if (required.every((col) => headers.includes(col))) return 'revolut_eu';
+	const firstLine = csvText.split('\n')[0]?.replace(/^﻿/, '').trim() ?? '';
+	// Each CSV profile: [fingerprint, delimiter, profileId]
+	const candidates: Array<[string, string, string]> = [
+		[REVOLUT_EU_HEADER_FINGERPRINT, ',', 'revolut_eu'],
+		[MYINVESTOR_ES_HEADER_FINGERPRINT, ';', 'myinvestor_es']
+	];
+	for (const [fingerprint, delimiter, profileId] of candidates) {
+		// Fast path: exact match
+		if (firstLine === fingerprint) return profileId;
+		// Fuzzy: all required fingerprint columns present (handles extra columns)
+		const headers = firstLine.split(delimiter).map((h) => h.trim());
+		const required = fingerprint.split(delimiter).map((h) => h.trim());
+		if (required.every((col) => headers.includes(col))) return profileId;
+	}
 	return null;
 }
 
@@ -243,6 +252,10 @@ function parseCSVStrict(
 			continue;
 		}
 
+		// Placeholder row (no description, zero amount — e.g. MyInvestor's account-opening line):
+		// nothing to import, so drop it without reporting it as unreadable.
+		if (normalized.description === '' && normalized.amount === 0) continue;
+
 		if (normalized.description === '') {
 			skippedCount++;
 			errors.push(`Row ${i + 1}: empty description — skipped`);
@@ -316,6 +329,10 @@ function parseXLSXStrict(
 			errors.push(`Row ${i + 1}: could not parse date "${raw[profile.dateColumn]}"`);
 			continue;
 		}
+
+		// Placeholder row (no description, zero amount — e.g. MyInvestor's account-opening line):
+		// nothing to import, so drop it without reporting it as unreadable.
+		if (normalized.description === '' && normalized.amount === 0) continue;
 
 		if (normalized.description === '') {
 			skippedCount++;

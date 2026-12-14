@@ -262,8 +262,8 @@ src/routes/
 Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es`
 
 **Implemented parsers** (`src/lib/server/parsers/profiles/`): `revolut_eu` (CSV), `bankinter_es` (XLSX),
-`caixabank_es` (legacy binary `.xls`, read by SheetJS through the XLSX path). `bbva_es` and
-`myinvestor_es` are not yet built.
+`caixabank_es` (legacy binary `.xls`, read by SheetJS through the XLSX path), `myinvestor_es`
+(`;`-delimited CSV, Spanish amounts pinned via `decimalSeparator`). `bbva_es` is not yet built.
 
 ## Build Phases
 
@@ -274,7 +274,7 @@ Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `m
 | ----- | ---------------------------------------------------------- | ------------ |
 | 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Complete** |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
-| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es` parsers exist (no BBVA / MyInvestor) |
+| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es` parsers exist (no BBVA) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |

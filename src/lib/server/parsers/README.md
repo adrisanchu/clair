@@ -36,7 +36,9 @@ uploadAndParse(file)              index.ts   ← single entry point
    (the header row index). Not strictly required — accounts store the `bankProfileId` and pass
    it as `profileIdHint` — but it lets uploads to the wrong/new account still be recognised.
 4. If a column needs handling the generic mapping can't express, add a `POST_NORMALIZE[<id>]`
-   hook (runs after `normalizeRow`, before `preCategorize`).
+   hook (runs after `normalizeRow`, before `preCategorize`). If the bank always uses one number
+   locale and drops decimals on round amounts (`10.000`), set `decimalSeparator` on the profile
+   instead of relying on `parseAmount`'s per-value auto-detection.
 5. A profile is surfaced in the account-creation dropdowns and accepted by the API
    automatically via `getAllProfiles()` — no UI change needed beyond an optional `BankLogo`
    colour.
@@ -95,3 +97,24 @@ that drifts from them is easy to diagnose. Verify against a fresh reference file
 - **Known limitation:** transfers ("TRANSFER INMEDIATA", "TRANSF. A SU FAVOR", …) live in the
   description with no type column, so they aren't auto-flagged as transfer candidates; the
   amount/date-based transfer-detector still pairs them.
+
+### `myinvestor_es` — MyInvestor (CSV)
+
+- **Format:** UTF-8 CSV, **`;`-delimited**, CRLF, header on line 0 (`skipRows: 0`).
+  Auto-detected by `MYINVESTOR_ES_HEADER_FINGERPRINT` (exact or subset match after splitting on
+  `;`; a leading BOM is stripped first).
+- **Dates:** `Fecha de operación` (booking, `dd/MM/yyyy`) + `Fecha de valor` (value — sometimes
+  _earlier_ than the operation date, e.g. interest and dividends).
+- **Amounts:** single signed `Importe` in **Spanish format**, with decimals only when needed
+  (`-1840,73`, `840,7`, `1000`) and a dot thousands separator on round amounts (`10.000`). Per-value
+  auto-detection would read `10.000` as 10, so the profile pins `decimalSeparator: ','`. `Divisa`
+  currency column. No fee/status/type column.
+- **No balance:** there is no running-balance column, so the preview has no closing balance; the
+  user types the current cash balance on upload to anchor the ledger.
+- **Placeholder row:** the oldest line is the account opening (`;;0;EUR` — empty concept, amount
+  0). The strict parsers drop empty-description zero-amount rows silently (not counted as skipped).
+- **Transfers:** `Transferencia desde MyInvestor` is flagged by `preCategorize`; incoming
+  `A INVERTIR …` concepts are free text written by the sender and aren't flagged — the
+  amount/date transfer-detector pairs them.
+- **Fragile if:** MyInvestor switches to `,` as delimiter, renames columns, or starts exporting
+  US-format amounts (the pinned separator would then misread them).

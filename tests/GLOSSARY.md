@@ -56,6 +56,12 @@ Dates come in two formats depending on where the export was made: `dd/MM/yyyy HH
 | --- | --- | --- |
 | `caixabank_eur_full-history.xls` | **Legacy binary `.xls`** (OLE2/BIFF), 802 rows, Sep 2024 → Sep 2026, newest first. 2 rows above the header: `Fecha \| Fecha valor \| Movimiento \| Más datos \| Importe \| Saldo`. US-formatted signed amounts (`-1,056.32`). | `caixabank_parser` (auto-detection, row-by-row `Saldo` chain, US thousands format, `Más datos` → notes), seed (`Caixa`) |
 
+## MyInvestor (`myinvestor_es`)
+
+| File | Structure & notable content | Used by |
+| --- | --- | --- |
+| `myinvestor_eur_full-history.csv` | CSV export of the investment cash account, 88 data lines, Apr 2025 → Dec 2026, newest first. UTF-8 (no BOM), CRLF, `;`-delimited: `Fecha de operación \| Fecha de valor \| Concepto \| Importe \| Divisa`, `dd/MM/yyyy`. **No balance column.** Spanish signed amounts (`-1840,73`), including a dot-thousands amount with no decimals (`10.000` = 10000). Last line is an account-opening placeholder (empty concept, amount `0`), dropped silently. Has a pair of identical same-day twins (31/03/2026), `ANUL.` dividend reversals, interest (`PERIODO …`), securities buys/sells, and incoming transfers from Bankinter/Revolut. Amounts sum to the closing cash, 0.02. | `myinvestor_parser` (auto-detection, Spanish number format, placeholder row, twins), seed (`MyInvestor`) |
+
 ## Generic / adaptive detector
 
 | File | Structure & notable content | Used by |

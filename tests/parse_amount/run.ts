@@ -8,7 +8,8 @@
  */
 import { parseAmount } from '../../src/lib/server/parsers/normalizer.js';
 
-const cases: Array<[string, number]> = [
+// [input, expected, profile decimalSeparator hint?]
+const cases: Array<[string, number, (',' | '.')?]> = [
 	['4.396,07EUR', 4396.07],
 	['4.396,07', 4396.07],
 	['-18.2', -18.2],
@@ -17,17 +18,23 @@ const cases: Array<[string, number]> = [
 	['-33,00', -33],
 	['€ -12,50', -12.5],
 	['', 0],
-	['3846.95', 3846.95]
+	['3846.95', 3846.95],
+	// Profile-pinned locale (BankParserProfile.decimalSeparator), e.g. MyInvestor's "10.000"
+	['10.000', 10000, ','],
+	['-1.840,73', -1840.73, ','],
+	['840,7', 840.7, ','],
+	['-1840,73', -1840.73, ','],
+	['1,234.56', 1234.56, '.'],
+	['-1,056', -1056, '.']
 ];
 
 let failures = 0;
-for (const [input, expected] of cases) {
-	const actual = parseAmount(input);
+for (const [input, expected, sep] of cases) {
+	const actual = parseAmount(input, sep);
 	const ok = Math.abs(actual - expected) < 1e-9;
 	if (!ok) failures++;
-	console.log(
-		`  ${ok ? '✓' : '✗'} parseAmount(${JSON.stringify(input)}) = ${actual}  (expected ${expected})`
-	);
+	const call = sep ? `${JSON.stringify(input)}, '${sep}'` : JSON.stringify(input);
+	console.log(`  ${ok ? '✓' : '✗'} parseAmount(${call}) = ${actual}  (expected ${expected})`);
 }
 console.log(failures === 0 ? '\n✓ PASS — parseAmount\n' : `\n✗ FAIL — ${failures} case(s)\n`);
 process.exit(failures === 0 ? 0 : 1);
