@@ -51,6 +51,10 @@ export interface BankParserProfile {
 	dateFormat: string;
 	valueDateColumn: string | null; // settlement/end date (empty for PENDING rows)
 	amountColumn: string | null; // signed amount; null when debit/credit split
+	// Decimal separator the export always uses, for banks locked to one locale. ',' reads every
+	// '.' as a thousands separator ("10.000" → 10000); '.' reads every ',' as one. Omit to let
+	// parseAmount() auto-detect per value (fine unless the bank drops decimals on round amounts).
+	decimalSeparator?: ',' | '.';
 	debitColumn: string | null;
 	creditColumn: string | null;
 	descriptionColumn: string;

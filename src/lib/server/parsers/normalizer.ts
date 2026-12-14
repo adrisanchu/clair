@@ -69,9 +69,11 @@ export function normalizeRow(
 	// re-saved in a different (but internally consistent) date format still parses.
 	dateFormat: string = profile.dateFormat
 ): NormalizedTransaction | null {
+	const sep = profile.decimalSeparator;
 	const grossAmount = profile.amountColumn
-		? parseAmount(raw[profile.amountColumn])
-		: parseAmount(raw[profile.creditColumn!] ?? '') - parseAmount(raw[profile.debitColumn!] ?? '');
+		? parseAmount(raw[profile.amountColumn], sep)
+		: parseAmount(raw[profile.creditColumn!] ?? '', sep) -
+			parseAmount(raw[profile.debitColumn!] ?? '', sep);
 
 	// Fee/commission is always a cost, stored non-negative. Net effect on the balance is
 	// gross − fee (uniform for income and expenses), so we fold it into `amount` at parse time.
@@ -79,7 +81,7 @@ export function normalizeRow(
 	// (e.g. -168.64 − 4.44 = -173.07999999999998). Left unrounded, this raw float no longer
 	// equals the toFixed(4)-rounded value written to the DB, so dedup's `amount::numeric =`
 	// check misses and a re-import of the same row is wrongly flagged as new.
-	const fee = profile.feeColumn ? Math.abs(parseAmount(raw[profile.feeColumn] ?? '')) : 0;
+	const fee = profile.feeColumn ? Math.abs(parseAmount(raw[profile.feeColumn] ?? '', sep)) : 0;
 	const amount = roundAmount(grossAmount - fee);
 
 	const accountingDate = parseDateField(raw[profile.dateColumn], dateFormat);
@@ -96,10 +98,10 @@ export function normalizeRow(
 	const rawType = profile.typeColumn ? (raw[profile.typeColumn]?.trim() ?? null) : null;
 
 	const runningBalanceRaw = profile.balanceColumn ? raw[profile.balanceColumn]?.trim() : null;
-	const runningBalance = runningBalanceRaw ? parseAmount(runningBalanceRaw) : null;
+	const runningBalance = runningBalanceRaw ? parseAmount(runningBalanceRaw, sep) : null;
 
 	const localAmount = profile.localAmountColumn
-		? parseAmount(raw[profile.localAmountColumn] ?? '')
+		? parseAmount(raw[profile.localAmountColumn] ?? '', sep)
 		: null;
 
 	return {
@@ -246,7 +248,12 @@ export function roundAmount(n: number): number {
 	return Number(n.toFixed(4));
 }
 
-export function parseAmount(raw: string): number {
+/**
+ * Parse a bank amount string. `decimalSeparator` is the profile's locale hint
+ * (BankParserProfile.decimalSeparator); without it the format is auto-detected per value,
+ * which can't tell "10.000" (Spanish ten thousand) from 10.0.
+ */
+export function parseAmount(raw: string, decimalSeparator?: ',' | '.'): number {
 	if (!raw?.trim()) return 0;
 	// Strip currency codes/symbols ("4.396,07EUR", "€ -12,00") so the decimal-format test
 	// below sees a clean number. Keeps digits, separators and the sign only.
@@ -254,8 +261,13 @@ export function parseAmount(raw: string): number {
 		.trim()
 		.replace(/[A-Za-z€$£¥ ]/g, '')
 		.replace(/\s/g, '');
-	// Detect comma-decimal format: "1.234,56" or "-33,00"
-	const hasCommaDecimal = /\d,\d{1,2}$/.test(cleaned);
+	// Detect comma-decimal format: "1.234,56" or "-33,00" — unless the profile pins it.
+	const hasCommaDecimal =
+		decimalSeparator === ','
+			? true
+			: decimalSeparator === '.'
+				? false
+				: /\d,\d{1,2}$/.test(cleaned);
 	const normalised = hasCommaDecimal
 		? cleaned.replace(/\./g, '').replace(',', '.')
 		: cleaned.replace(/,/g, '');

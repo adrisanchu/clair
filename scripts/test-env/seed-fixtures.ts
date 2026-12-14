@@ -59,6 +59,14 @@ const ACCOUNTS: AccountSpec[] = [
 		files: ['tests/data/caixabank_eur_full-history.xls']
 	},
 	{
+		displayName: 'MyInvestor',
+		accountType: 'bank',
+		bankProfileId: 'myinvestor_es',
+		currency: 'EUR',
+		ibanLast4: '5555',
+		files: ['tests/data/myinvestor_eur_full-history.csv']
+	},
+	{
 		displayName: 'Revolut (SEK)',
 		accountType: 'bank',
 		bankProfileId: 'revolut_eu',
