@@ -78,6 +78,11 @@
 	let file = $state<File | null>(null);
 	let dragging = $state(false);
 	let balanceInput = $state('');
+	// The file's own closing balance and its date, when the file carries a Saldo column. Kept so
+	// the import can anchor to it as-of that date, unless the user typed a different figure.
+	let prefilledBalance = $state('');
+	let prefilledAsOf = $state<string | null>(null);
+	const balanceAsOf = $derived(balanceInput === prefilledBalance ? prefilledAsOf : null);
 
 	// The account currently driving preview/import. Set from the prop or the picker.
 	let currentAccountId = $state(accountId ?? '');
@@ -85,7 +90,6 @@
 	const accountName = $derived(currentAccount?.displayName ?? '');
 	const bankProfileId = $derived(currentAccount?.bankProfileId ?? '');
 	const currency = $derived(currentAccount?.currency ?? PRIMARY_CURRENCY);
-	const isFirstUpload = $derived(currentAccount ? currentAccount.txCount === 0 : false);
 
 	// ── Inline "new account" form (picker step) ────────────────────────────────
 	let showNewAccountForm = $state(false);
@@ -128,8 +132,8 @@
 		preview: Array<{ date: string; description: string; amount: number; currency: string }>;
 		potentialDeletions: PotentialDeletion[];
 		deletionWindow: { from: string | null; to: string | null };
-		openingBalance: number | null;
 		closingBalance: number | null;
+		closingDate: string | null;
 		columnMappings: ColumnMapping[];
 		unusedColumns: string[];
 		savedMappings: Array<{ field: string; csvHeader: string; enabled: boolean }>;
@@ -219,6 +223,8 @@
 		file = null;
 		dragging = false;
 		balanceInput = '';
+		prefilledBalance = '';
+		prefilledAsOf = null;
 		currentAccountId = accountId ?? '';
 		showNewAccountForm = false;
 		newName = '';
@@ -328,9 +334,10 @@
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.message ?? 'Failed to parse CSV');
 			preview = data;
-			if (data.openingBalance !== null) {
-				balanceInput = data.openingBalance.toFixed(2);
-			}
+			// Prefill with the file's closing balance when it has one; otherwise the user is asked.
+			prefilledBalance = data.closingBalance !== null ? data.closingBalance.toFixed(2) : '';
+			prefilledAsOf = data.closingDate ?? null;
+			balanceInput = prefilledBalance;
 			// Pre-populate category mapping decisions from AI suggestions
 			if (data.categoryMappings) {
 				categoryDecisions = Object.fromEntries(
@@ -362,7 +369,8 @@
 		const formData = new FormData();
 		formData.append('file', file);
 		if (balanceInput.trim()) {
-			formData.append('openingBalance', balanceInput.replace(',', '.'));
+			formData.append('currentBalance', balanceInput.replace(',', '.'));
+			if (balanceAsOf) formData.append('balanceAsOf', balanceAsOf);
 		}
 		// Send confirmed category mappings if any decisions were made
 		if (Object.keys(categoryDecisions).length > 0) {
@@ -788,29 +796,35 @@
 			{/if}
 		</div>
 
-		<!-- Balance input (shown on first upload for reconciliation) -->
-		{#if isFirstUpload}
-			<div class="mb-2">
-				<p class="mb-2 text-[10px] font-semibold tracking-wider text-text-tertiary uppercase">
-					Opening balance
-				</p>
-				<div class="flex items-baseline gap-2 border-b-2 border-border pb-1.5">
-					<span class="text-2xl text-text-tertiary"
-						>{currency === PRIMARY_CURRENCY ? '€' : currency}</span
-					>
-					<input
-						type="text"
-						inputmode="decimal"
-						placeholder="0.00"
-						bind:value={balanceInput}
-						class="flex-1 bg-transparent font-mono text-2xl font-bold text-text-primary outline-none placeholder:text-text-tertiary/40"
-					/>
-				</div>
-				<p class="mt-1.5 text-xs text-text-tertiary">
-					Balance before the first transaction in this file. Used to reconcile your ledger.
-				</p>
+		<!-- Current balance: anchors the ledger to the bank's balance (prefilled from the file's Saldo) -->
+		<div class="mb-2">
+			<p class="mb-2 text-[10px] font-semibold tracking-wider text-text-tertiary uppercase">
+				Current balance
+			</p>
+			<div class="flex items-baseline gap-2 border-b-2 border-border pb-1.5">
+				<span class="text-2xl text-text-tertiary"
+					>{currency === PRIMARY_CURRENCY ? '€' : currency}</span
+				>
+				<input
+					type="text"
+					inputmode="decimal"
+					placeholder="0.00"
+					bind:value={balanceInput}
+					class="flex-1 bg-transparent font-mono text-2xl font-bold text-text-primary outline-none placeholder:text-text-tertiary/40"
+				/>
 			</div>
-		{/if}
+			<p class="mt-1.5 text-xs text-text-tertiary">
+				{#if balanceAsOf}
+					From this file's closing balance on {balanceAsOf}. The opening balance is recalculated so
+					the account total matches.
+				{:else if balanceInput.trim()}
+					Your balance right now. The opening balance is recalculated so the account total matches.
+				{:else}
+					This file has no balance column. Enter your bank's current balance to reconcile, or leave
+					it empty to keep the account as it is.
+				{/if}
+			</p>
+		</div>
 
 		<!-- ── Step: Reconcile deletions ── -->
 	{:else if step === 'reconcile' && preview}
