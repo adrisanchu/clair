@@ -248,7 +248,12 @@ export function roundAmount(n: number): number {
 
 export function parseAmount(raw: string): number {
 	if (!raw?.trim()) return 0;
-	const cleaned = raw.trim().replace(/\s/g, '');
+	// Strip currency codes/symbols ("4.396,07EUR", "€ -12,00") so the decimal-format test
+	// below sees a clean number. Keeps digits, separators and the sign only.
+	const cleaned = raw
+		.trim()
+		.replace(/[A-Za-z€$£¥ ]/g, '')
+		.replace(/\s/g, '');
 	// Detect comma-decimal format: "1.234,56" or "-33,00"
 	const hasCommaDecimal = /\d,\d{1,2}$/.test(cleaned);
 	const normalised = hasCommaDecimal

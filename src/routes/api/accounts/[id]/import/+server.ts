@@ -10,18 +10,14 @@ import {
 	csvUploads,
 	transactions
 } from '$lib/server/db/schema.js';
+import { uploadAndParse, type ColumnOverrides } from '$lib/server/parsers/index.js';
 import {
-	uploadAndParse,
-	detectFileDirection,
-	type ColumnOverrides
-} from '$lib/server/parsers/index.js';
-import {
-	classifyRow,
+	classifyBatch,
 	applyStatusUpdate,
 	applyDescUpdate,
 	applyEnrichmentUpdate
 } from '$lib/server/dedup.js';
-import { upsertOpeningBalance, refreshCurrentBalance } from '$lib/server/balance.js';
+import { anchorBalance, refreshCurrentBalance } from '$lib/server/balance.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { detectAndLinkTransfers } from '$lib/server/transfer-detector.js';
 import { detectFxPairs, rescanWorkspaceConversions } from '$lib/server/currency-converter.js';
@@ -46,8 +42,15 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const file = formData.get('file') as File | null;
 	if (!file) throw error(400, 'No file provided');
 
-	const openingBalanceRaw = formData.get('openingBalance') as string | null;
-	const openingBalance = openingBalanceRaw ? parseFloat(openingBalanceRaw.replace(',', '.')) : null;
+	// Known balance to anchor the ledger to: the bank's balance as of `balanceAsOf` (yyyy-MM-dd,
+	// normally the file's last row). Omitted → the ledger is left as it is.
+	const currentBalanceRaw = formData.get('currentBalance') as string | null;
+	const currentBalance = currentBalanceRaw?.trim()
+		? parseFloat(currentBalanceRaw.trim().replace(',', '.'))
+		: null;
+	const balanceAsOfRaw = formData.get('balanceAsOf') as string | null;
+	const balanceAsOf =
+		balanceAsOfRaw && /^\d{4}-\d{2}-\d{2}$/.test(balanceAsOfRaw) ? balanceAsOfRaw : null;
 
 	const columnMappingsRaw = formData.get('columnMappings') as string | null;
 	const columnOverrides: ColumnOverrides = columnMappingsRaw ? JSON.parse(columnMappingsRaw) : null;
@@ -118,8 +121,12 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 	const toInsert: (typeof transactions.$inferInsert)[] = [];
 
-	for (const row of rows) {
-		const dedup = await classifyRow(row, account.id);
+	// Multiset match over the whole file: each existing row is claimed by at most one file row,
+	// so identical same-day twins are kept distinct (see classifyBatch in dedup.ts).
+	const classified = await classifyBatch(rows, account.id);
+
+	for (const [i, row] of rows.entries()) {
+		const dedup = classified[i];
 
 		if (dedup.action === 'insert') {
 			toInsert.push(buildTxInsert(row, account.id, upload.id, locals.user.id, row.status));
@@ -175,14 +182,10 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		})
 		.where(eq(csvUploads.id, upload.id));
 
-	// Persist the opening balance transaction if one was provided (or auto-computed from CSV)
-	if (openingBalance !== null && !isNaN(openingBalance) && rows.length > 0) {
-		const direction = detectFileDirection(rows);
-		const earliest =
-			direction === 'desc'
-				? rows[rows.length - 1] // last file row = chronologically first
-				: rows.reduce((a, b) => (a.accountingDate <= b.accountingDate ? a : b));
-		await upsertOpeningBalance(account.id, openingBalance, earliest.accountingDate, locals.user.id);
+	// Anchor the ledger to the known balance (opening row is derived from it). Runs after the
+	// inserts so the derivation sees every row of this file.
+	if (currentBalance !== null && Number.isFinite(currentBalance)) {
+		await anchorBalance(account.id, currentBalance, balanceAsOf, locals.user.id);
 	}
 
 	// Save confirmed column mappings to workspace so future uploads are pre-confirmed
