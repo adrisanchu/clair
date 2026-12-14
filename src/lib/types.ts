@@ -1,3 +1,5 @@
+import type { CategoryKind } from '$lib/constants/categories.js';
+
 export type AccountVisibility = 'private' | 'stats_only' | 'full';
 
 export interface CategoryRow {
@@ -6,6 +8,8 @@ export interface CategoryRow {
 	parentId: string | null;
 	name: string;
 	color: string;
+	/** Reporting kind; null on a subcategory = same as its parent (see effectiveKind). */
+	kind: CategoryKind | null;
 	sortOrder: number;
 	createdAt: Date | string;
 }

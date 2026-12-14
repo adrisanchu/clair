@@ -3,6 +3,11 @@ import { and, asc, eq, isNull, max, sql } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
 import { categories } from '$lib/server/db/schema.js';
+import {
+	CATEGORY_KINDS,
+	DEFAULT_CATEGORY_KIND,
+	isCategoryKind
+} from '$lib/constants/categories.js';
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -41,10 +46,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const body = await request.json();
 	const { name, color = '#6b7280', parentId = null, sortOrder = undefined } = body;
+	// Top-level categories always carry a kind (default expense); a subcategory defaults to
+	// null = "same as parent".
+	const kind = body.kind === undefined ? (parentId === null ? DEFAULT_CATEGORY_KIND : null) : body.kind;
 
 	if (!name?.trim()) throw error(400, 'name is required');
 	if (name.trim().length > 50) throw error(400, 'name must be 50 characters or fewer');
 	if (!COLOR_RE.test(color)) throw error(400, 'color must be a valid hex color (e.g. #f97316)');
+	if (kind !== null && !isCategoryKind(kind))
+		throw error(400, `kind must be one of: ${CATEGORY_KINDS.join(', ')}`);
+	if (kind === null && parentId === null)
+		throw error(400, 'A top-level category needs a kind');
 
 	const workspaceId = locals.user.workspaceId;
 
@@ -78,7 +90,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const [created] = await db
 		.insert(categories)
-		.values({ workspaceId, name: name.trim(), color, parentId, sortOrder: resolvedSortOrder })
+		.values({ workspaceId, name: name.trim(), color, kind, parentId, sortOrder: resolvedSortOrder })
 		.returning();
 
 	return json(created, { status: 201 });

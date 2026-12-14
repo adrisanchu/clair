@@ -220,7 +220,12 @@
 						>
 							{#each childMap[parent.id] ?? [] as child (child.id)}
 								<div animate:flip={{ duration: flipDurationMs }}>
-									<CategoryRow category={child} {isOwner} isChild={true} />
+									<CategoryRow
+										category={child}
+										{isOwner}
+										isChild={true}
+										parentKind={parent.kind}
+									/>
 								</div>
 							{/each}
 						</div>
