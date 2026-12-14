@@ -6,30 +6,78 @@ import { propagateRateToAccount } from './currency-converter.js';
 import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 
 /**
- * Compute the synthetic opening balance needed so that:
- *   openingBalance + uploadSum + existingSum = enteredCurrentBalance
+ * Earliest accounting date (UTC) among an account's real (non-opening) transactions, or null
+ * when it has none. The opening row is dated one day before this.
  */
-export async function computeOpeningBalance(
-	bankAccountId: string,
-	enteredCurrentBalance: number,
-	uploadedRows: { amount: number; status?: 'pending' | 'posted' | 'review' | 'reverted' }[]
-): Promise<number> {
-	// Only posted rows move the real balance — pending and reverted are excluded so the
-	// derived opening balance reconciles with refreshCurrentBalance (which also sums posted).
-	const [{ sum }] = await db
-		.select({ sum: sql<string>`COALESCE(SUM(amount), 0)` })
+async function earliestRealDate(bankAccountId: string): Promise<Date | null> {
+	const [{ min }] = await db
+		.select({ min: sql<Date | null>`MIN(${transactions.accountingDate})` })
 		.from(transactions)
-		.where(and(eq(transactions.bankAccountId, bankAccountId), eq(transactions.status, 'posted')));
+		.where(
+			and(eq(transactions.bankAccountId, bankAccountId), eq(transactions.isOpeningBalance, false))
+		);
+	return min ?? null;
+}
 
-	const uploadSum = uploadedRows
-		.filter((r) => (r.status ?? 'posted') === 'posted')
-		.reduce((acc, r) => acc + r.amount, 0);
-	return enteredCurrentBalance - uploadSum - parseFloat(sum);
+/**
+ * Set the account's balance from a known reading, so the opening row is whatever makes the
+ * ledger reproduce it:
+ *
+ *   opening = balance − Σ posted real rows dated on or before `asOf`
+ *
+ * `asOf` is the date the reading was taken (`yyyy-MM-dd`) — e.g. the last row of a bank file
+ * whose `Saldo` column gave the closing balance. Pass `null` for "right now" (every row counts).
+ * Because the rule subtracts only rows up to `asOf`, later rows already in the ledger still
+ * apply on top: current_balance = balance + Σ rows after `asOf`. Re-anchoring with the same
+ * reading is therefore idempotent, and anchoring from an older file never double-counts.
+ *
+ * Only posted rows count, matching refreshCurrentBalance.
+ */
+export async function anchorBalance(
+	bankAccountId: string,
+	balance: number,
+	asOf: string | null,
+	userId: string
+): Promise<void> {
+	const asOfCond = asOf ? sql`AND ${transactions.accountingDate}::date <= ${asOf}::date` : sql``;
+	const [{ sum }] = await db
+		.select({ sum: sql<string>`COALESCE(SUM(${transactions.amount}), 0)` })
+		.from(transactions)
+		.where(
+			sql`${transactions.bankAccountId} = ${bankAccountId}
+				AND ${transactions.isOpeningBalance} = false
+				AND ${transactions.status} = 'posted' ${asOfCond}`
+		);
+
+	const opening = balance - parseFloat(sum);
+	const earliest = await earliestRealDate(bankAccountId);
+	const dateAnchor = earliest ?? (asOf ? new Date(`${asOf}T00:00:00Z`) : new Date());
+	await upsertOpeningBalance(bankAccountId, opening, dateAnchor, userId);
+	await refreshAccountDerived(bankAccountId);
+}
+
+/**
+ * Set the opening balance directly (the amount in effect before the account's first real row),
+ * then refresh the derived totals so current_balance reflects it. Use anchorBalance instead when
+ * the user knows the balance *now* rather than the opening.
+ */
+export async function setOpeningBalance(
+	bankAccountId: string,
+	openingAmount: number,
+	userId: string
+): Promise<void> {
+	const earliest = await earliestRealDate(bankAccountId);
+	await upsertOpeningBalance(bankAccountId, openingAmount, earliest ?? new Date(), userId);
+	await refreshAccountDerived(bankAccountId);
 }
 
 /**
  * Insert or update the synthetic opening-balance transaction for an account.
  * There is at most one per account (identified by isOpeningBalance = true).
+ *
+ * On update, the row's date moves too (one day before `earliestDate`) — otherwise an opening
+ * row created before a later, earlier-dated import would sit after the data it precedes.
+ * Callers that change the amount should follow with refreshAccountDerived (anchorBalance does).
  */
 export async function upsertOpeningBalance(
 	bankAccountId: string,
@@ -38,7 +86,7 @@ export async function upsertOpeningBalance(
 	userId: string
 ): Promise<void> {
 	const openingDate = new Date(earliestDate);
-	openingDate.setDate(openingDate.getDate() - 1);
+	openingDate.setUTCDate(openingDate.getUTCDate() - 1);
 
 	// The opening row is denominated in the account's own currency (a SEK account's opening
 	// balance is SEK), so EUR-normalised sums never read foreign units as EUR.
@@ -58,7 +106,12 @@ export async function upsertOpeningBalance(
 	if (existing) {
 		await db
 			.update(transactions)
-			.set({ amount: openingAmount.toFixed(4), currency, updatedAt: new Date() })
+			.set({
+				amount: openingAmount.toFixed(4),
+				currency,
+				accountingDate: openingDate,
+				updatedAt: new Date()
+			})
 			.where(eq(transactions.id, existing.id));
 	} else {
 		await db.insert(transactions).values({

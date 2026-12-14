@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
 import { transactions } from './db/schema.js';
 import type { NormalizedTransaction, DedupResult, EnrichmentDelta } from './parsers/types.js';
@@ -11,6 +11,16 @@ import { computeEnrichmentDelta, type EnrichableExisting } from './enrichment.js
 interface ExistingRow extends EnrichableExisting {
 	id: string;
 	status: 'pending' | 'posted' | 'review' | 'reverted';
+}
+
+/** An existing row plus the keys the matcher compares on. */
+interface Candidate extends ExistingRow {
+	/** Wall-clock `yyyy-MM-ddTHH:mm:ss` — the stored accountingDate, exact instant. */
+	instantKey: string;
+	/** `yyyy-MM-dd` — the stored accountingDate's calendar day. */
+	dayKey: string;
+	amount: number;
+	description: string;
 }
 
 /**
@@ -33,149 +43,24 @@ function statusTransition(
 	return null;
 }
 
-const EXISTING_COLUMNS = {
-	id: true,
-	status: true,
-	category: true,
-	categoryAI: true,
-	categoryOverride: true,
-	costGroup: true,
-	notes: true,
-	city: true
-} as const;
+/** Stored accountingDate → exact-instant key. Wall clock, same convention as the parser (UTC). */
+function instantKeyOf(d: Date): string {
+	return d.toISOString().slice(0, 19);
+}
 
-/**
- * ISO calendar date (`yyyy-MM-dd`) for a `::date` SQL comparison.
- *
- * A raw `Date` interpolated into a `sql` template is serialised by the pg driver via
- * `.toString()` (e.g. `Thu Jul 31 2025 …`), which PostgreSQL cannot cast to `::date`.
- * Passing the date as a `yyyy-MM-dd` string sidesteps that. Uses UTC parts to match how
- * `accountingDate` is stored (see parsers/normalizer.ts).
- */
-function toDateStr(d: Date): string {
-	return d.toISOString().split('T')[0];
+/** Calendar-day key (`yyyy-MM-dd`, UTC wall clock). */
+function dayKeyOf(d: Date): string {
+	return d.toISOString().slice(0, 10);
+}
+
+/** Amounts are stored at 4 dp; compare at the same precision. */
+function round4(n: number): number {
+	return Math.round(n * 10000) / 10000;
 }
 
 /**
- * Classify a normalised row before writing to the DB.
- *
- * Priority order:
- *  0. internalId match — an id echoed back by a Clair export+re-import (`transactions.id`).
- *     Exact and authoritative; makes edit attribution precise even for identical bank rows.
- *  1. externalId match (when the bank profile provides one)
- *  2. amount + description at the same instant, then (if none) on the same calendar day
- *  3. amount only (description may have changed) at the same instant, then same calendar day
- *
- * accountingDate now carries the source CSV's hour/minute when it had one (else 00:00).
- * Priorities 2 and 3 therefore match on the full timestamp first — this keeps two same-day
- * purchases with an identical amount/description but different times apart, and lets a
- * re-import of the exact same file pin each row to its own twin. When no same-instant row
- * matches, they retry at day granularity (`::date`) so a re-import whose time was dropped
- * (a date-only export) or shifted between statements (e.g. pending→posted) still dedupes.
- * A date-only re-import of genuinely distinct same-day rows is inherently ambiguous — the
- * day-only retry may merge them, which is the caller's responsibility to accept.
- *
- * On any match, an enrichment delta is computed from the row's (re-imported) Category /
- * Notes / City cells vs the stored values. When the effective category, notes, or city
- * changed, the delta is attached so the import loop can apply the user's edits:
- *  - PENDING → POSTED transitions stay `update_status` (+ enrichment payload).
- *  - An exact match with only enrichment changes becomes `update_enrichment`.
- *  - A same-date+amount match with a changed description stays `update_desc` (+ enrichment).
- *  - A match with no status change and no enrichment delta stays `skip` (a true duplicate).
- */
-export async function classifyRow(
-	row: NormalizedTransaction,
-	bankAccountId: string,
-	externalId?: string
-): Promise<DedupResult> {
-	// Day-only comparisons interpolate this string (not the raw Date) — see toDateStr.
-	const rowDate = toDateStr(row.accountingDate);
-
-	// Priority 0: internal id echoed back from a Clair export
-	if (row.internalId) {
-		const existing = await db.query.transactions.findFirst({
-			where: (t, { and, eq }) => and(eq(t.bankAccountId, bankAccountId), eq(t.id, row.internalId!)),
-			columns: EXISTING_COLUMNS
-		});
-		// Only trust the id when it resolves within this account; otherwise fall through.
-		if (existing) return resolveExactMatch(existing, row);
-	}
-
-	// Priority 1: externalId match
-	if (externalId) {
-		const existing = await db.query.transactions.findFirst({
-			where: (t, { and, eq }) =>
-				and(eq(t.bankAccountId, bankAccountId), eq(t.externalId, externalId)),
-			columns: EXISTING_COLUMNS
-		});
-		if (existing) return resolveExactMatch(existing, row);
-	}
-
-	// Priority 2: amount + description at the same instant, then the same calendar day.
-	// The exact-timestamp match keeps distinct same-day purchases apart; the day-only
-	// fallback still catches a re-import whose time was dropped or shifted.
-	const sameExact =
-		(await db.query.transactions.findFirst({
-			where: (t, { and, eq, sql: s }) =>
-				and(
-					eq(t.bankAccountId, bankAccountId),
-					eq(t.accountingDate, row.accountingDate),
-					s`${t.amount}::numeric = ${row.amount}`,
-					s`md5(${t.description}) = md5(${row.description})`
-				),
-			columns: EXISTING_COLUMNS
-		})) ??
-		(await db.query.transactions.findFirst({
-			where: (t, { and, eq, sql: s }) =>
-				and(
-					eq(t.bankAccountId, bankAccountId),
-					s`${t.accountingDate}::date = ${rowDate}::date`,
-					s`${t.amount}::numeric = ${row.amount}`,
-					s`md5(${t.description}) = md5(${row.description})`
-				),
-			columns: EXISTING_COLUMNS
-		}));
-	if (sameExact) return resolveExactMatch(sameExact, row);
-
-	// Priority 3: amount only (description may have changed). Same instant first — so a
-	// same-day pair is disambiguated by time when possible — then the same calendar day.
-	let sameAmountDate = await db.query.transactions.findMany({
-		where: (t, { and, eq, sql: s }) =>
-			and(
-				eq(t.bankAccountId, bankAccountId),
-				eq(t.accountingDate, row.accountingDate),
-				s`${t.amount}::numeric = ${row.amount}`
-			),
-		columns: EXISTING_COLUMNS
-	});
-	if (sameAmountDate.length === 0) {
-		sameAmountDate = await db.query.transactions.findMany({
-			where: (t, { and, eq, sql: s }) =>
-				and(
-					eq(t.bankAccountId, bankAccountId),
-					s`${t.accountingDate}::date = ${rowDate}::date`,
-					s`${t.amount}::numeric = ${row.amount}`
-				),
-			columns: EXISTING_COLUMNS
-		});
-	}
-
-	if (sameAmountDate.length === 1) {
-		const existing = sameAmountDate[0];
-		const enrichment = computeEnrichmentDelta(existing, row);
-		if (statusTransition(existing.status, row.status))
-			return { action: 'update_status', existingId: existing.id, enrichment };
-		// Description changed (out of contract) — still apply enrichment on this branch.
-		return { action: 'update_desc', existingId: existing.id, enrichment };
-	}
-	if (sameAmountDate.length > 1) return { action: 'review' };
-
-	return { action: 'insert' };
-}
-
-/**
- * Decide the action for a row matched exactly (tier 0/1/2) to a single existing row.
- * Prefers a PENDING→POSTED status upgrade, then an enrichment update, else a plain skip.
+ * Resolve a row against the file's own phase outcome. A matched existing row can satisfy at
+ * most ONE file row (`claimed`) — this is what keeps identical same-day twins apart.
  */
 function resolveExactMatch(existing: ExistingRow, row: NormalizedTransaction): DedupResult {
 	const enrichment = computeEnrichmentDelta(existing, row);
@@ -186,75 +71,189 @@ function resolveExactMatch(existing: ExistingRow, row: NormalizedTransaction): D
 }
 
 /**
- * Dry-run classification summary used by the preview step so it can show the
- * same New / Duplicates / Updates / Review breakdown the import will produce —
- * without writing anything.
+ * Classify every row of one upload against the account's existing transactions, returning
+ * one result per input row (same order).
  *
- * The action → bucket mapping MUST stay in sync with the import loop in
- * routes/api/accounts/[id]/import/+server.ts:
- *   insert → new · review → review ·
- *   update_status|update_desc|update_enrichment → update · skip → duplicate
+ * This is a multiset match, not a per-row lookup. Each existing row is claimed by at most
+ * one file row, so when a file contains N identical rows and the DB holds M of them:
+ *   - the first min(N, M) file rows are matched (skip / enrichment / status update);
+ *   - the remaining N − M rows are inserted;
+ *   - no existing row is left over to be mistaken for a deletion.
+ *
+ * Phases run over the WHOLE file, strongest evidence first, so a weak match never steals a
+ * row that an exact match needs:
+ *   0. internalId — an id echoed back by a Clair export (authoritative).
+ *   1. same instant (to the second) + amount + description.
+ *   2. same calendar day + amount + description (a date-only export has no time).
+ *   3. amount only, same instant else same day, among rows still unclaimed:
+ *      exactly one candidate → `update_desc` (the description changed); more than one →
+ *      `review`; none → insert.
+ * Anything unmatched is inserted.
+ *
+ * Enrichment (edited Category / Notes / City cells) is diffed on every match; see
+ * computeEnrichmentDelta. A same-day twin that the file lists twice but the DB lists once
+ * therefore inserts the second copy — the case the previous per-row lookup silently dropped.
  */
-export interface ClassificationSummary {
-	newCount: number;
-	duplicateCount: number;
-	updateCount: number;
-	reviewCount: number;
-}
+export async function classifyBatch(
+	rows: NormalizedTransaction[],
+	bankAccountId: string
+): Promise<DedupResult[]> {
+	const results: (DedupResult | undefined)[] = new Array(rows.length);
+	if (rows.length === 0) return [];
 
-export interface UploadClassification {
-	summary: ClassificationSummary;
-	/**
-	 * Ids of existing transactions the file matched — every `skip`/`update_*` row (i.e. rows
-	 * the file still contains). Powers deleted-record detection (see reconcile.ts): any
-	 * in-window existing row NOT in this set is absent from the uploaded file.
-	 *
-	 * Note: an ambiguous same-amount/same-day multi-match yields a `review` action with no
-	 * `existingId`, so those existing rows are not added here — they may surface as deletion
-	 * candidates. That's a benign false-positive (the reconcile UI defaults every row to keep).
-	 */
-	matchedExistingIds: Set<string>;
+	// ── Load the candidate pool once: the file's day window plus any internalId hits.
+	let minDay = dayKeyOf(rows[0].accountingDate);
+	let maxDay = minDay;
+	for (const r of rows) {
+		const d = dayKeyOf(r.accountingDate);
+		if (d < minDay) minDay = d;
+		if (d > maxDay) maxDay = d;
+	}
+	const internalIds = [...new Set(rows.map((r) => r.internalId).filter((x): x is string => !!x))];
+
+	const loaded = await db
+		.select({
+			id: transactions.id,
+			status: transactions.status,
+			category: transactions.category,
+			categoryAI: transactions.categoryAI,
+			categoryOverride: transactions.categoryOverride,
+			costGroup: transactions.costGroup,
+			notes: transactions.notes,
+			city: transactions.city,
+			amount: transactions.amount,
+			description: transactions.description,
+			instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
+		})
+		.from(transactions)
+		.where(
+			and(
+				eq(transactions.bankAccountId, bankAccountId),
+				eq(transactions.isOpeningBalance, false),
+				sql`${transactions.accountingDate}::date BETWEEN ${minDay}::date AND ${maxDay}::date`
+			)
+		);
+
+	const pool: Candidate[] = loaded.map((r) => ({
+		id: r.id,
+		status: r.status,
+		category: r.category,
+		categoryAI: r.categoryAI,
+		categoryOverride: r.categoryOverride,
+		costGroup: r.costGroup,
+		notes: r.notes,
+		city: r.city,
+		amount: round4(Number(r.amount)),
+		description: r.description,
+		instantKey: r.instantKey,
+		dayKey: r.instantKey.slice(0, 10)
+	}));
+
+	const byId = new Map<string, Candidate>();
+	if (internalIds.length > 0) {
+		const idHits = await db
+			.select({
+				id: transactions.id,
+				status: transactions.status,
+				category: transactions.category,
+				categoryAI: transactions.categoryAI,
+				categoryOverride: transactions.categoryOverride,
+				costGroup: transactions.costGroup,
+				notes: transactions.notes,
+				city: transactions.city,
+				amount: transactions.amount,
+				description: transactions.description,
+				instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
+			})
+			.from(transactions)
+			.where(
+				and(eq(transactions.bankAccountId, bankAccountId), inArray(transactions.id, internalIds))
+			);
+		for (const r of idHits) {
+			byId.set(r.id, {
+				...r,
+				amount: round4(Number(r.amount)),
+				dayKey: r.instantKey.slice(0, 10)
+			});
+		}
+	}
+
+	const claimed = new Set<string>();
+	const claim = (c: Candidate) => claimed.add(c.id);
+	const free = (c: Candidate) => !claimed.has(c.id);
+
+	// ── Phase 0: internalId
+	rows.forEach((row, i) => {
+		if (!row.internalId) return;
+		const c = byId.get(row.internalId);
+		if (!c || claimed.has(c.id)) return;
+		claim(c);
+		results[i] = resolveExactMatch(c, row);
+	});
+
+	// Helpers for the exact-key phases
+	const rowAmount = (r: NormalizedTransaction) => round4(r.amount);
+	const rowInstant = (r: NormalizedTransaction) => instantKeyOf(r.accountingDate);
+	const rowDay = (r: NormalizedTransaction) => dayKeyOf(r.accountingDate);
+
+	// ── Phase 1 & 2: amount + description, same instant then same day
+	for (const phase of ['instant', 'day'] as const) {
+		rows.forEach((row, i) => {
+			if (results[i]) return;
+			const key = phase === 'instant' ? rowInstant(row) : rowDay(row);
+			const amt = rowAmount(row);
+			const hit = pool.find(
+				(c) =>
+					free(c) &&
+					(phase === 'instant' ? c.instantKey === key : c.dayKey === key) &&
+					c.amount === amt &&
+					c.description === row.description
+			);
+			if (!hit) return;
+			claim(hit);
+			results[i] = resolveExactMatch(hit, row);
+		});
+	}
+
+	// ── Phase 3: amount only (description may have changed)
+	rows.forEach((row, i) => {
+		if (results[i]) return;
+		const amt = rowAmount(row);
+		const sameInstant = pool.filter(
+			(c) => free(c) && c.instantKey === rowInstant(row) && c.amount === amt
+		);
+		const candidates =
+			sameInstant.length > 0
+				? sameInstant
+				: pool.filter((c) => free(c) && c.dayKey === rowDay(row) && c.amount === amt);
+
+		if (candidates.length === 1) {
+			const c = candidates[0];
+			claim(c);
+			const enrichment = computeEnrichmentDelta(c, row);
+			if (statusTransition(c.status, row.status))
+				results[i] = { action: 'update_status', existingId: c.id, enrichment };
+			else results[i] = { action: 'update_desc', existingId: c.id, enrichment };
+		} else if (candidates.length > 1) {
+			results[i] = { action: 'review' };
+		} else {
+			results[i] = { action: 'insert' };
+		}
+	});
+
+	return results.map((r) => r ?? { action: 'insert' });
 }
 
 /**
- * Classify every row of an upload once, returning both the New/Duplicate/Update/Review
- * summary and the set of matched existing-transaction ids. Used by the preview endpoint so
- * it can show the dedup breakdown and detect deleted records from a single classification pass.
+ * Single-row classification, kept for callers that have one row (dry-run harnesses). Uses the
+ * same matcher as a one-row batch, so it never claims more than one existing row.
  */
-export async function classifyUpload(
-	rows: NormalizedTransaction[],
+export async function classifyRow(
+	row: NormalizedTransaction,
 	bankAccountId: string
-): Promise<UploadClassification> {
-	const summary: ClassificationSummary = {
-		newCount: 0,
-		duplicateCount: 0,
-		updateCount: 0,
-		reviewCount: 0
-	};
-	const matchedExistingIds = new Set<string>();
-
-	for (const row of rows) {
-		const { action, existingId } = await classifyRow(row, bankAccountId);
-		if (existingId) matchedExistingIds.add(existingId);
-		if (action === 'insert') summary.newCount++;
-		else if (action === 'review') summary.reviewCount++;
-		else if (
-			action === 'update_status' ||
-			action === 'update_desc' ||
-			action === 'update_enrichment'
-		)
-			summary.updateCount++;
-		else summary.duplicateCount++; // 'skip'
-	}
-
-	return { summary, matchedExistingIds };
-}
-
-export async function summarizeClassification(
-	rows: NormalizedTransaction[],
-	bankAccountId: string
-): Promise<ClassificationSummary> {
-	return (await classifyUpload(rows, bankAccountId)).summary;
+): Promise<DedupResult> {
+	const [result] = await classifyBatch([row], bankAccountId);
+	return result;
 }
 
 /**
@@ -280,7 +279,7 @@ export async function applyStatusUpdate(
 }
 
 /**
- * Update the description of an existing transaction (same date+amount, desc changed).
+ * Update the description of an existing transaction (same amount, description changed).
  */
 export async function applyDescUpdate(
 	existingId: string,
@@ -321,4 +320,74 @@ export async function applyEnrichmentUpdate(
 	if (delta.city !== undefined) set.city = delta.city;
 
 	await db.update(transactions).set(set).where(eq(transactions.id, existingId));
+}
+
+/**
+ * Dry-run summary used by the preview step so it can show the same New / Duplicates /
+ * Updates / Review breakdown the import will produce — without writing anything.
+ *
+ * The action → bucket mapping MUST stay in sync with the import loop in
+ * routes/api/accounts/[id]/import/+server.ts:
+ *   insert → new · review → review ·
+ *   update_status|update_desc|update_enrichment → update · skip → duplicate
+ */
+export interface ClassificationSummary {
+	newCount: number;
+	duplicateCount: number;
+	updateCount: number;
+	reviewCount: number;
+}
+
+export interface UploadClassification {
+	summary: ClassificationSummary;
+	/** Per-row results, aligned to the input rows. The import loop consumes these directly. */
+	results: DedupResult[];
+	/**
+	 * Ids of existing transactions the file matched — every `skip`/`update_*` row. Powers
+	 * deleted-record detection (see reconcile.ts): any in-window existing row NOT in this set
+	 * is absent from the uploaded file. Because matching is claim-based, an identical twin
+	 * pair maps to two distinct ids, so neither is reported as missing.
+	 */
+	matchedExistingIds: Set<string>;
+}
+
+/**
+ * Classify every row of an upload once, returning the per-row results, the
+ * New/Duplicate/Update/Review summary, and the matched-id set. Used by both the preview
+ * endpoint and the import endpoint so they cannot disagree.
+ */
+export async function classifyUpload(
+	rows: NormalizedTransaction[],
+	bankAccountId: string
+): Promise<UploadClassification> {
+	const results = await classifyBatch(rows, bankAccountId);
+	const summary: ClassificationSummary = {
+		newCount: 0,
+		duplicateCount: 0,
+		updateCount: 0,
+		reviewCount: 0
+	};
+	const matchedExistingIds = new Set<string>();
+
+	for (const { action, existingId } of results) {
+		if (existingId) matchedExistingIds.add(existingId);
+		if (action === 'insert') summary.newCount++;
+		else if (action === 'review') summary.reviewCount++;
+		else if (
+			action === 'update_status' ||
+			action === 'update_desc' ||
+			action === 'update_enrichment'
+		)
+			summary.updateCount++;
+		else summary.duplicateCount++; // 'skip'
+	}
+
+	return { summary, results, matchedExistingIds };
+}
+
+export async function summarizeClassification(
+	rows: NormalizedTransaction[],
+	bankAccountId: string
+): Promise<ClassificationSummary> {
+	return (await classifyUpload(rows, bankAccountId)).summary;
 }

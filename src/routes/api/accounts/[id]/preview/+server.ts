@@ -53,20 +53,18 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		currency: r.currency
 	}));
 
-	// Derive balance metrics from the running balance column (if the profile provides one).
-	// Use file direction (first vs last date) to identify the chronologically first/last row
-	// without relying on within-day ordering, which date sorting cannot resolve.
-	let openingBalance: number | null = null;
+	// Closing balance from the running-balance column (if the profile provides one), as of the
+	// file's last row. The import anchors the ledger to this reading, so no opening balance is
+	// derived from the file itself — that would be wrong for any file that doesn't start an
+	// account's history.
 	let closingBalance: number | null = null;
+	let closingDate: string | null = null;
 	if (rows.length > 0) {
 		const direction = detectFileDirection(rows);
-		const firstRow = direction === 'desc' ? rows[rows.length - 1] : rows[0];
 		const lastRow = direction === 'desc' ? rows[0] : rows[rows.length - 1];
-		if (firstRow.runningBalance !== null) {
-			openingBalance = firstRow.runningBalance - firstRow.amount;
-		}
 		if (lastRow.runningBalance !== null) {
 			closingBalance = lastRow.runningBalance;
+			closingDate = lastRow.accountingDate.toISOString().slice(0, 10);
 		}
 	}
 
@@ -118,8 +116,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		preview,
 		potentialDeletions: deletionScan.items,
 		deletionWindow: { from: deletionScan.from, to: deletionScan.to },
-		openingBalance,
 		closingBalance,
+		closingDate,
 		columnMappings: result.columnMappings,
 		unusedColumns: result.unusedColumns,
 		savedMappings: savedMappings.map((m) => ({

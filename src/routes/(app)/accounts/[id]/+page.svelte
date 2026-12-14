@@ -7,6 +7,7 @@
 	import BankLogo from '$lib/components/BankLogo.svelte';
 	import AddTransactionSheet from '$lib/components/transactions/AddTransactionSheet.svelte';
 	import UploadCsvDialog from '$lib/components/accounts/UploadCsvDialog.svelte';
+	import AdjustBalanceDialog from '$lib/components/accounts/AdjustBalanceDialog.svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -24,6 +25,7 @@
 	let visibilityUpdating = $state(false);
 	let addTxOpen = $state(false);
 	let uploadOpen = $state(false);
+	let adjustBalanceOpen = $state(false);
 
 	async function submitRename() {
 		if (!renameValue.trim() || renameValue === data.account.displayName) {
@@ -196,6 +198,13 @@
 				size="2xl"
 				colorize={false}
 			/>
+			<button
+				type="button"
+				class="mt-2 text-xs font-medium text-primary-600 hover:underline"
+				onclick={() => (adjustBalanceOpen = true)}
+			>
+				Adjust balance
+			</button>
 		</div>
 		<span
 			class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium
@@ -405,5 +414,15 @@
 		bankProfileId={data.account.bankProfileId ?? 'default'}
 		currency={data.account.currency}
 		isFirstUpload={data.uploads.length === 0}
+	/>
+{/if}
+
+{#if adjustBalanceOpen}
+	<AdjustBalanceDialog
+		accountId={data.account.id}
+		accountName={data.account.displayName}
+		currency={data.account.currency}
+		currentBalance={data.account.currentBalance}
+		onclose={() => (adjustBalanceOpen = false)}
 	/>
 {/if}
