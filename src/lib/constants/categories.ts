@@ -58,13 +58,6 @@ export function kindAfterMove(
 	return current === effectiveKind(newParent) ? null : current;
 }
 
-/**
- * Name of the canonical income category. The insights breakdown counts net spend
- * per category and excludes this one — income is not "spending" and would otherwise
- * dominate the donut with a large positive (inflow) slice.
- */
-export const INCOME_CATEGORY = 'Income';
-
 /** Bucket label for transactions whose effective category is null / unknown. */
 export const UNCATEGORIZED_LABEL = 'Uncategorized';
 

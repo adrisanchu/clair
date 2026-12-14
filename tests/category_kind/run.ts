@@ -6,7 +6,9 @@
  * Covers:
  *  - effectiveKind: own kind, inherited from the parent (subcategory null), override,
  *    missing parent / unknown label → expense;
- *  - kindAfterMove: re-nesting never changes a category's effective kind.
+ *  - kindAfterMove: re-nesting never changes a category's effective kind;
+ *  - insights builders count only expense-kind rows as spending (no reliance on the name
+ *    "Income"; subcategory overrides respected).
  *
  * Run: npx tsx tests/category_kind/run.ts
  */
@@ -16,6 +18,13 @@ import {
 	isCategoryKind,
 	type CategoryKind
 } from '../../src/lib/constants/categories.js';
+import {
+	buildCategoryBreakdown,
+	buildCostGroupDetail,
+	buildTimeSeries,
+	type CategoryLite
+} from '../../src/lib/insights.js';
+import type { BreakdownSum } from '../../src/lib/server/db/queries.js';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
@@ -45,6 +54,68 @@ check('inheriting child moved to other-kind parent keeps old kind', kindAfterMov
 console.log('\n── isCategoryKind ────────────────────────────────────────────');
 check('accepts the three kinds', ['expense', 'income', 'investment'].every(isCategoryKind));
 check('rejects anything else', ![null, undefined, 'transfer', 'Income', 3].some(isCategoryKind));
+
+// ── Insights builders follow kind ─────────────────────────────────────────────
+const cat = (
+	id: string,
+	name: string,
+	kind: CategoryKind | null,
+	parentId: string | null = null
+): CategoryLite => ({ id, name, kind, parentId, color: '#000000', sortOrder: 0 });
+const cats: CategoryLite[] = [
+	cat('g', 'Groceries', 'expense'),
+	cat('i', 'Ingresos', 'income'), // a renamed income category — no name magic
+	cat('v', 'Investments', 'investment'),
+	cat('f', 'Funds', null, 'v'), // inherits investment
+	cat('r', 'Returns', 'income', 'v'), // override: income under an investment parent
+	cat('h', 'Home', 'expense'),
+	cat('s', 'Side gigs', 'income', 'h') // income override under an expense parent
+];
+const sums: BreakdownSum[] = [
+	{ label: 'Groceries', net: -120 },
+	{ label: 'Ingresos', net: 2500 },
+	{ label: 'Funds', net: -1840.73 },
+	{ label: 'Returns', net: 8.9 },
+	{ label: 'Home', net: -300 },
+	{ label: 'Side gigs', net: 150 },
+	{ label: 'Unmapped bank label', net: -10 },
+	{ label: null, net: -5 }
+];
+
+console.log('\n── insights: spending excludes non-expense kinds ─────────────');
+const donut = buildCategoryBreakdown(sums, cats);
+const names = donut.entries.map((e) => e.name).sort();
+check(
+	'donut keeps expense / unmapped / uncategorized only',
+	JSON.stringify(names) === JSON.stringify(['Groceries', 'Home', 'Uncategorized', 'Unmapped bank label']),
+	names.join(', ')
+);
+check('renamed income category ("Ingresos") left out', !names.includes('Ingresos'));
+check('investment tree (Funds inherits) left out', !names.includes('Investments'));
+check(
+	'income subcategory under an expense parent doesn\'t offset its spend',
+	donut.entries.find((e) => e.name === 'Home')?.amount === 300
+);
+check('donut total is spend only', Math.abs(donut.total - 435) < 1e-9, String(donut.total));
+
+const detail = buildCostGroupDetail(sums, cats);
+check(
+	'cost-group detail excludes the same kinds',
+	!detail.entries.some((e) => ['Ingresos', 'Investments'].includes(e.name)) &&
+		Math.abs(detail.total - 435) < 1e-9
+);
+
+const ts = buildTimeSeries(
+	sums.map((s) => ({ ...s, bucket: '2026-01-01' })),
+	'category',
+	cats,
+	() => '#000000'
+);
+check(
+	'timeline series exclude income / investment',
+	!ts.series.some((s) => ['Ingresos', 'Investments'].includes(s.name)),
+	ts.series.map((s) => s.name).join(', ')
+);
 
 console.log('\n──────────────────────────────────────────────────────────────');
 if (failures > 0) {

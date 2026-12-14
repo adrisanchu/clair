@@ -4,15 +4,18 @@
  *
  * Conventions across all builders:
  *  - Categories are rolled up to their **top-level** parent (max 1 level of nesting).
- *  - The `Income` category is excluded — the breakdown is about spend.
+ *  - Only **expense-kind** rows count: income and investment categories (by their effective
+ *    kind, see `effectiveKind`) are excluded — the breakdown is about spend.
  *  - Net sums are **sign-flipped** so spend reads positive (raw spend is negative).
  *  - Entries whose flipped amount is ≤ 0 (net inflow) are dropped from donut/list.
  */
 
 import {
-	INCOME_CATEGORY,
 	UNCATEGORIZED_LABEL,
-	TIMELINE_DEFAULT_SERIES
+	TIMELINE_DEFAULT_SERIES,
+	DEFAULT_CATEGORY_KIND,
+	effectiveKind,
+	type CategoryKind
 } from '$lib/constants/categories.js';
 import type { BreakdownSum, BreakdownTimeSum } from '$lib/server/db/queries.js';
 
@@ -24,6 +27,7 @@ export interface CategoryLite {
 	name: string;
 	parentId: string | null;
 	color: string;
+	kind: CategoryKind | null;
 	sortOrder: number;
 }
 
@@ -68,6 +72,10 @@ interface Resolved {
 	leafName: string | null;
 	leafColor: string;
 	leafSort: number;
+	/** Effective kind of the label itself (a subcategory may override its parent's). */
+	kind: CategoryKind;
+	/** Effective kind of the top-level category. */
+	topKind: CategoryKind;
 }
 
 function indexCategories(categories: CategoryLite[]) {
@@ -93,7 +101,9 @@ function resolve(
 			topSort: Number.MAX_SAFE_INTEGER,
 			leafName: null,
 			leafColor: DEFAULT_COLOR,
-			leafSort: 0
+			leafSort: 0,
+			kind: DEFAULT_CATEGORY_KIND,
+			topKind: DEFAULT_CATEGORY_KIND
 		};
 	}
 	const rec = byName.get(label);
@@ -105,7 +115,9 @@ function resolve(
 			topSort: Number.MAX_SAFE_INTEGER - 1,
 			leafName: null,
 			leafColor: DEFAULT_COLOR,
-			leafSort: 0
+			leafSort: 0,
+			kind: DEFAULT_CATEGORY_KIND,
+			topKind: DEFAULT_CATEGORY_KIND
 		};
 	}
 	if (rec.parentId) {
@@ -117,7 +129,9 @@ function resolve(
 				topSort: parent.sortOrder,
 				leafName: rec.name,
 				leafColor: rec.color,
-				leafSort: rec.sortOrder
+				leafSort: rec.sortOrder,
+				kind: effectiveKind(rec, parent),
+				topKind: effectiveKind(parent)
 			};
 		}
 	}
@@ -127,12 +141,14 @@ function resolve(
 		topSort: rec.sortOrder,
 		leafName: null,
 		leafColor: rec.color,
-		leafSort: rec.sortOrder
+		leafSort: rec.sortOrder,
+		kind: effectiveKind(rec),
+		topKind: effectiveKind(rec)
 	};
 }
 
 /**
- * Roll raw category sums up to top-level, drop income + net-inflow buckets, flip sign,
+ * Roll raw category sums up to top-level, drop non-expense kinds + net-inflow buckets, flip sign,
  * and rank by the category `sortOrder` (the display order). Powers the donut.
  */
 export function buildCategoryBreakdown(
@@ -144,7 +160,7 @@ export function buildCategoryBreakdown(
 
 	for (const { label, net } of sums) {
 		const r = resolve(label, byName, byId);
-		if (r.topName === INCOME_CATEGORY) continue;
+		if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 		const cur = acc.get(r.topName) ?? { color: r.topColor, sort: r.topSort, net: 0 };
 		cur.net += net;
 		acc.set(r.topName, cur);
@@ -188,7 +204,7 @@ export function buildCostGroupDetail(
 
 	for (const { label, net } of sums) {
 		const r = resolve(label, byName, byId);
-		if (r.topName === INCOME_CATEGORY) continue;
+		if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 		const top = acc.get(r.topName) ?? {
 			color: r.topColor,
 			sort: r.topSort,
@@ -234,7 +250,7 @@ export function buildCostGroupDetail(
 
 /**
  * Pivot time-bucketed sums into per-series lines. For `category` the series key is the
- * top-level parent (income excluded); for `costGroup` it is the group label. Values are
+ * top-level parent (non-expense kinds excluded); for `costGroup` it is the group label. Values are
  * sign-flipped spend; series are ranked by total spend descending.
  *
  * @param colorFor resolves a series name to its stored color (falls back to gray).
@@ -258,7 +274,7 @@ export function buildTimeSeries(
 			name = label;
 		} else {
 			const r = resolve(label, byName, byId);
-			if (r.topName === INCOME_CATEGORY) continue;
+			if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 			name = r.topName;
 		}
 		const byBucket = acc.get(name) ?? new Map<string, number>();

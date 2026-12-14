@@ -1,6 +1,7 @@
 import { env } from '$env/dynamic/private';
 import Anthropic from '@anthropic-ai/sdk';
 import { AI_MODEL, TAG_MAX_TOKENS } from '$lib/constants/ai.js';
+import type { CategoryKind } from '$lib/constants/categories.js';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -8,6 +9,12 @@ export interface CategoryMapping {
 	csvCategory: string;
 	matchedCategory: string | null;
 	confidence: number;
+}
+
+/** A category offered to the tagger, with its effective reporting kind. */
+export interface TagCategory {
+	name: string;
+	kind: CategoryKind;
 }
 
 export interface TagItem {
@@ -162,7 +169,7 @@ Confidence: 1.0 for exact/trivial matches, 0.85+ for clear semantic matches, 0.6
  */
 export async function tagBatch(
 	items: TagItem[],
-	categories: string[],
+	categories: TagCategory[],
 	fewShot?: string
 ): Promise<TagBatchOutcome> {
 	if (items.length === 0) return { ok: true, results: [] };
@@ -194,7 +201,8 @@ export async function tagBatch(
 					role: 'user',
 					content: `You are a personal finance transaction classifier for a Spanish user.
 ${fewShot ? `\nKnown corrections:\n${fewShot}\n` : ''}
-Categories: ${categories.join(', ')}
+Categories (with how each counts): ${categories.map((c) => `${c.name} (${c.kind})`).join(', ')}
+Kinds: "expense" = spending; "income" = salary, interest, dividends; "investment" = buying or selling assets such as funds or stocks (neither spending nor income). The amount's sign matters: negative = money out, positive = money in. Answer with the category name only, without the kind.
 Optional fields "notes" (user/bank memo) and "counterparty" (payee/payer) help disambiguate.
 Classify these ${items.length} transactions:
 ${JSON.stringify(remappedItems)}`
@@ -235,7 +243,7 @@ ${JSON.stringify(remappedItems)}`
 
 		// Remap numeric IDs back to the original UUIDs before returning.
 		// Drop any result whose ID the model hallucinated (not in indexToId).
-		const validNames = new Set(categories);
+		const validNames = new Set(categories.map((c) => c.name));
 		const results = parsed
 			.filter(
 				(r) =>
