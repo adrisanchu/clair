@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { format } from 'date-fns';
 	import { Search, ArrowLeft, ChevronRight } from '@lucide/svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import Amount from '$lib/components/Amount.svelte';
+	import LegDate from './LegDate.svelte';
 	import type { PairableItem } from '$lib/server/db/queries';
 
 	interface Props {
@@ -93,13 +93,18 @@
 									{c.accountName}
 								</span>
 							{/if}
-							<span class="text-[11px] text-text-tertiary tabular-nums">
-								{format(c.accountingDate, 'd MMM yyyy')}
-							</span>
+							<span class="text-[11px] text-text-tertiary"><LegDate leg={c} /></span>
 						</div>
-						<p class="mt-1.5 truncate text-sm font-medium text-text-primary">{c.description}</p>
+						<p class="mt-1.5 text-sm font-medium wrap-anywhere text-text-primary">
+							{c.description}
+						</p>
 						{#if c.notes}
-							<p class="mt-0.5 truncate text-[11px] text-text-tertiary">{c.notes}</p>
+							<p
+								class="mt-0.5 line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary"
+								title={c.notes}
+							>
+								{c.notes}
+							</p>
 						{/if}
 					</div>
 					<div class="flex shrink-0 items-center gap-2">

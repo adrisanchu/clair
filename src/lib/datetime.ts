@@ -1,4 +1,4 @@
-import { formatDistanceToNow } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 
 /**
  * Coerce a timestamp value into a Date, treating naive (timezone-less) strings
@@ -32,6 +32,26 @@ export function wallClockParts(value: Date | string): { date: string; time: stri
 	const iso = toUtcDate(value).toISOString();
 	const time = iso.slice(11, 16);
 	return { date: iso.slice(0, 10), time: time === '00:00' ? '' : time };
+}
+
+/** Calendar day of a stored timestamp ("31 Aug 2026"), read as wall clock, never shifted by zone. */
+export function formatDay(value: Date | string): string {
+	return format(new Date(`${wallClockParts(value).date}T00:00`), 'd MMM yyyy');
+}
+
+/**
+ * When the money really moved: the earlier of the booking date and the value date. Some banks
+ * (Bankinter) book a weekend or late-night payment on the next working day and keep the real day
+ * in the value date. Others (Revolut) book it at once, and their value date is the later settlement.
+ */
+export function movementDate(tx: {
+	accountingDate: Date | string;
+	valueDate: Date | string | null;
+}): Date {
+	const booked = toUtcDate(tx.accountingDate);
+	if (!tx.valueDate) return booked;
+	const value = toUtcDate(tx.valueDate);
+	return value < booked ? value : booked;
 }
 
 /** Build the `accountingDate` a manual entry sends: `yyyy-MM-dd`, or `yyyy-MM-ddTHH:mm`. */

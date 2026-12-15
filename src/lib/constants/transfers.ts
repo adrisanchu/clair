@@ -43,3 +43,46 @@ export const FX_DESCRIPTION_SQL_PATTERN = 'conversi[oó]n a|exchanged to|cambio 
  */
 export const ATM_WITHDRAWAL_PATTERN =
 	/extracto en cajero|retirada de efectivo|disposici[oó]n de efectivo|reintegro cajero|cash withdrawal|atm withdrawal/i;
+
+/**
+ * Days before/after a transaction in which the import may link (or suggest) its counterpart on
+ * its own. Deliberately tighter than TRANSFER_MATCH_WINDOW_DAYS, which bounds the manual search.
+ */
+export const TRANSFER_AUTO_WINDOW_DAYS = 3;
+
+/**
+ * Evidence weights for pairing two legs (see `scorePair` in server/transfer-matcher.ts). Amount,
+ * currency and date window are preconditions, not evidence: these only decide between legs that
+ * already mirror each other.
+ */
+export const TRANSFER_SCORE = {
+	/** Both legs are flagged as transfers (by the bank's type column, the wording or the AI). */
+	bothFlagged: 0.5,
+	/** The same person's name appears on both legs. */
+	sameName: 2,
+	/** One leg's text names the other leg's bank or account. */
+	namesAccount: 2,
+	/** An ATM withdrawal and a deposit in a cash account. */
+	cashWithdrawal: 2,
+	/** Scaled by the share of past links that join this exact description to that account. */
+	pastLinks: 2,
+	/** This exact description has past links, and none of them go to that account. */
+	pastLinksElsewhere: -1,
+	/** Per day between the two movements (value date when it's earlier than the booking). */
+	perDay: -0.5
+} as const;
+
+/** Lowest score that links a pair without asking. One flagged leg and nothing else scores 0. */
+export const TRANSFER_AUTO_MIN_SCORE = 0.5;
+
+/** How far ahead of every competing pair a link must be; closer than this, the user decides. */
+export const TRANSFER_AUTO_MARGIN = 1;
+
+/** Most candidates listed for one transaction when the user has to choose. */
+export const TRANSFER_MAX_SUGGESTIONS = 5;
+
+/**
+ * Payments between people (Bizum). They move money to someone else, so they are never a transfer
+ * between the user's own accounts: the matcher skips them and the AI can't flag them as one.
+ */
+export const PERSON_TO_PERSON_PATTERN = /\bbizum\b/i;

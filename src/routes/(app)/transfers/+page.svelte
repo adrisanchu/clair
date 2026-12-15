@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { format } from 'date-fns';
 	import { Waypoints, AlertTriangle, Search, Link2 } from '@lucide/svelte';
 	import Amount from '$lib/components/Amount.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LegDate from '$lib/components/transfers/LegDate.svelte';
 	import TransferPairCard from '$lib/components/transfers/TransferPairCard.svelte';
 	import TransferPairDialog from '$lib/components/transfers/TransferPairDialog.svelte';
 	import ConversionAdvice from '$lib/components/transfers/ConversionAdvice.svelte';
@@ -62,9 +62,7 @@
 			>
 				{orphan.tx.accountName}
 			</span>
-			<span class="text-[11px] text-text-tertiary tabular-nums">
-				{format(orphan.tx.accountingDate, 'd MMM yyyy')}
-			</span>
+			<span class="text-[11px] text-text-tertiary"><LegDate leg={orphan.tx} /></span>
 		</div>
 
 		<!-- Action: amount + link button (own line on mobile, right column on desktop) -->
@@ -88,7 +86,15 @@
 
 		<!-- Description: full card width, at the bottom -->
 		<div class="orphan-desc min-w-0">
-			<p class="text-sm font-medium text-text-primary">{orphan.tx.description}</p>
+			<p class="text-sm font-medium wrap-anywhere text-text-primary">{orphan.tx.description}</p>
+			{#if orphan.tx.notes}
+				<p
+					class="mt-0.5 line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary"
+					title={orphan.tx.notes}
+				>
+					{orphan.tx.notes}
+				</p>
+			{/if}
 			{#if variant === 'attention'}
 				<p class="mt-0.5 text-[11px] text-amber-700">
 					{orphan.candidateCount}
@@ -99,7 +105,9 @@
 					<ConversionAdvice advice={orphan.advice} />
 				</div>
 			{:else}
-				<p class="mt-0.5 text-[11px] text-text-tertiary">No match in your accounts — likely external</p>
+				<p class="mt-0.5 text-[11px] text-text-tertiary">
+					No match in your accounts — likely external
+				</p>
 			{/if}
 		</div>
 	</div>
@@ -133,7 +141,9 @@
 							<span
 								class={cn(
 									'flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold',
-									activeFilter === 'attention' ? 'bg-white/25 text-white' : 'bg-amber-500 text-white'
+									activeFilter === 'attention'
+										? 'bg-white/25 text-white'
+										: 'bg-amber-500 text-white'
 								)}
 							>
 								{tab.count}

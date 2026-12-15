@@ -5,6 +5,7 @@ import { untaggedWhere } from '$lib/server/db/queries.js';
 import { isAiAvailable, tagBatch, type TagItem, type TagResult } from './tagger.js';
 import { CONFIDENCE_LOW, TAG_BATCH_SIZE } from '$lib/constants/ai.js';
 import { effectiveKind } from '$lib/constants/categories.js';
+import { PERSON_TO_PERSON_PATTERN } from '$lib/constants/transfers.js';
 
 type AbortReason = 'unconfigured' | 'api_error';
 
@@ -196,12 +197,17 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 					continue;
 				}
 
+				// A payment to or from another person is real spending or income. Flagging it as a
+				// transfer would drop it from every report.
+				const isTransfer =
+					result.isTransfer && !PERSON_TO_PERSON_PATTERN.test(row.description);
+
 				const updated = await tx
 					.update(transactions)
 					.set({
 						categoryAI: result.category,
 						categoryConfidence: result.confidence.toFixed(3),
-						...(result.isTransfer ? { isTransfer: true } : {})
+						...(isTransfer ? { isTransfer: true } : {})
 					})
 					.where(
 						and(
