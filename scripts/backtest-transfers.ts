@@ -36,6 +36,7 @@ const rows: Row[] = (
 	await sql`
 		SELECT t.id, t.bank_account_id, b.display_name, b.institution_name, b.account_type,
 		       b.bank_profile_id, b.iban_last4, t.accounting_date AT TIME ZONE 'UTC' AS accounting_date,
+		       t.value_date AT TIME ZONE 'UTC' AS value_date,
 		       t.amount, t.currency, t.description, t.notes, t.is_transfer,
 		       t.transfer_counterpart_id,
 		       to_jsonb(t)->>'counterparty_iban_last4' AS counterparty_iban_last4, COALESCE(u.uploaded_at, t.created_at)::text AS batch
@@ -52,6 +53,7 @@ const rows: Row[] = (
 	accountType: r.account_type,
 	ibanLast4: r.iban_last4,
 	accountingDate: r.accounting_date,
+	valueDate: r.value_date,
 	amount: parseFloat(r.amount),
 	currency: r.currency,
 	description: r.description,

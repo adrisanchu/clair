@@ -70,7 +70,7 @@ export const TRANSFER_SCORE = {
 	pastLinks: 2,
 	/** This exact description has past links, and none of them go to that account. */
 	pastLinksElsewhere: -1,
-	/** Per day between the two bookings. */
+	/** Per day between the two movements (value date when it's earlier than the booking). */
 	perDay: -0.5
 } as const;
 

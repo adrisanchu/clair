@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { format } from 'date-fns';
-	import { ArrowRight, ArrowLeftRight } from '@lucide/svelte';
+	import { ArrowDown, ArrowRight, ArrowLeftRight } from '@lucide/svelte';
 	import Amount from '$lib/components/Amount.svelte';
+	import LegDate from './LegDate.svelte';
 	import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 	import { cn } from '$lib/utils';
 	import type { TransferPair, TxLeg } from '$lib/server/db/queries';
@@ -37,23 +37,43 @@
 
 {#snippet leg(l: TxLeg, direction: 'out' | 'in')}
 	<!-- Sent leg hugs the left edge; received leg mirrors to the right so the pair reads
-	     as a balanced "from → to" (rate centred between/under them). -->
-	<div class={cn('min-w-0 flex-1', direction === 'in' && 'text-right')}>
+	     as a balanced "from → to". Stacked, each stops short of the far edge, which keeps the
+	     top-left → bottom-right diagonal visible even with long names. -->
+	<div
+		class={cn(
+			'w-[88%] min-w-0 @md:w-auto @md:flex-1',
+			direction === 'in' && 'self-end text-right @md:self-auto'
+		)}
+	>
 		<!-- Account chip and date on their own rows -->
 		<div class={cn('flex flex-col gap-1', direction === 'in' ? 'items-end' : 'items-start')}>
-			{#if l.accountName}
+			<div
+				class={cn('flex max-w-full items-center gap-2', direction === 'in' && 'flex-row-reverse')}
+			>
+				{#if l.accountName}
+					<span
+						class="min-w-0 truncate rounded border border-border bg-surface-sunken px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-text-secondary uppercase"
+					>
+						{l.accountName}
+					</span>
+				{/if}
+				<!-- Stacked: the role comes first. Side by side it closes the leg instead (below). -->
 				<span
-					class="inline-flex max-w-full items-center truncate rounded border border-border bg-surface-sunken px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-text-secondary uppercase"
+					class="shrink-0 text-[10px] font-semibold tracking-wider text-text-tertiary uppercase @md:hidden"
 				>
-					{l.accountName}
+					{direction === 'out' ? 'Sent' : 'Received'}
 				</span>
-			{/if}
-			<span class="text-[11px] text-text-tertiary tabular-nums">
-				{format(l.accountingDate, 'd MMM yyyy')}
-			</span>
+			</div>
+			<span class="text-[11px] text-text-tertiary"><LegDate leg={l} /></span>
 		</div>
 
-		<p class="mt-2 truncate text-sm font-medium text-text-primary">{l.description}</p>
+		<!-- Never cut: the end of the text is often what tells two similar transfers apart. -->
+		<p class="mt-2 text-sm font-medium wrap-anywhere text-text-primary">{l.description}</p>
+		{#if l.notes}
+			<p class="mt-0.5 line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary" title={l.notes}>
+				{l.notes}
+			</p>
+		{/if}
 
 		<div class="mt-1">
 			<Amount value={l.amount} currency={l.currency} size="md" showSign />
@@ -64,7 +84,9 @@
 			{/if}
 		</div>
 
-		<p class="mt-1.5 text-[10px] font-semibold tracking-wider text-text-tertiary uppercase">
+		<p
+			class="mt-1.5 hidden text-[10px] font-semibold tracking-wider text-text-tertiary uppercase @md:block"
+		>
 			{direction === 'out' ? 'Sent' : 'Received'}
 		</p>
 	</div>
@@ -81,44 +103,44 @@
 	)}
 >
 	<!--
-		Mobile: the two legs sit side-by-side (flex-1 each) and the connector wraps to a
-		full-width row centred underneath (order-last). Desktop (md): flex-nowrap puts them
-		back in a single leg → connector → leg row. No custom CSS — flex-wrap + order only.
+		Narrow: sent on top, connector as a full-width divider, received at the bottom right.
+		From @md: a single leg → connector → leg row. It depends on the card's own width, not the
+		screen's, because the same card sits in the page and in the narrower dialog.
 	-->
-	<div class="flex flex-wrap items-start gap-x-3 gap-y-3 md:flex-nowrap md:gap-4">
-		{@render leg(pair.out, 'out')}
+	<div class="@container">
+		<div class="flex flex-col gap-4 @md:flex-row @md:items-start">
+			{@render leg(pair.out, 'out')}
 
-		<!-- Connector: centred rate pill. On mobile it's a full-width row under both legs;
-		     on desktop it sits between them (vertically centred) with a → arrow. -->
-		<div
-			class="order-last flex w-full shrink-0 items-center justify-center gap-2 md:order-none md:w-auto md:self-center"
-		>
-			<span class="h-px w-4 bg-border"></span>
-			{#if pair.kind === 'conversion' && rateLabel}
-				<div
-					class="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-1"
-				>
-					<span
-						class={cn('size-1.5 rounded-full', confidenceDot[pair.confidence ?? 'auto'])}
-						title={confidenceLabel[pair.confidence ?? 'auto']}
-					></span>
-					<span class="font-mono text-xs font-semibold text-text-primary tabular-nums">
-						&times;{rateLabel}
-					</span>
-					<span class="text-[10px] font-medium text-text-tertiary">{foreignCurrency}/EUR</span>
-				</div>
-			{:else}
-				<div
-					class="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-1 text-text-tertiary"
-				>
-					<ArrowLeftRight size={12} />
-					<span class="text-[10px] font-semibold tracking-wider uppercase">Transfer</span>
-				</div>
-			{/if}
-			<ArrowRight size={16} class="hidden shrink-0 text-text-tertiary md:block" />
-			<span class="h-px w-4 bg-border"></span>
+			<!-- Connector: centred rate pill between the legs, its arrow pointing at the received one. -->
+			<div class="flex shrink-0 items-center gap-2 @md:self-center">
+				<span class="h-px flex-1 bg-border @md:w-4 @md:flex-none"></span>
+				{#if pair.kind === 'conversion' && rateLabel}
+					<div
+						class="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-1"
+					>
+						<span
+							class={cn('size-1.5 rounded-full', confidenceDot[pair.confidence ?? 'auto'])}
+							title={confidenceLabel[pair.confidence ?? 'auto']}
+						></span>
+						<span class="font-mono text-xs font-semibold text-text-primary tabular-nums">
+							&times;{rateLabel}
+						</span>
+						<span class="text-[10px] font-medium text-text-tertiary">{foreignCurrency}/EUR</span>
+					</div>
+				{:else}
+					<div
+						class="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-1 text-text-tertiary"
+					>
+						<ArrowLeftRight size={12} />
+						<span class="text-[10px] font-semibold tracking-wider uppercase">Transfer</span>
+					</div>
+				{/if}
+				<ArrowDown size={16} class="shrink-0 text-text-tertiary @md:hidden" />
+				<ArrowRight size={16} class="hidden shrink-0 text-text-tertiary @md:block" />
+				<span class="h-px flex-1 bg-border @md:w-4 @md:flex-none"></span>
+			</div>
+
+			{@render leg(pair.in, 'in')}
 		</div>
-
-		{@render leg(pair.in, 'in')}
 	</div>
 </svelte:element>

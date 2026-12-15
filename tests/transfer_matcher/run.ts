@@ -10,6 +10,8 @@ import type { MatchLeg, PastLink } from '../../src/lib/server/transfer-matcher.j
 const { matchTransfers, scoreCandidates } =
 	await import('../../src/lib/server/transfer-matcher.js');
 
+const { movementDate, formatDay: day } = await import('../../src/lib/datetime.js');
+
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
 	if (!ok) failures++;
@@ -57,6 +59,7 @@ function leg(
 		bankAccountId: account,
 		...ACCOUNTS[account],
 		accountingDate: new Date(`${day}T00:00:00Z`),
+		valueDate: null,
 		amount,
 		currency: 'EUR',
 		description,
@@ -68,6 +71,7 @@ function leg(
 }
 
 const plain = { isTransfer: false };
+const valued = (day: string) => ({ valueDate: new Date(`${day}T00:00:00Z`) });
 
 /** Links as sorted "out>in" strings, with every leg new unless told otherwise. */
 function run(legs: MatchLeg[], newIds?: string[], past: PastLink[] = []) {
@@ -139,7 +143,14 @@ console.log('\nSeveral candidates');
 	// Same amount, same days: the partner's contribution must not win over your own transfer.
 	// Sunday payment, booked by the sending bank on Monday.
 	const legs = [
-		leg('out', 'bankinter', '2026-06-01', -500, 'TRANS INM/ Laura Gomez R (C'),
+		leg(
+			'out',
+			'bankinter',
+			'2026-06-01',
+			-500,
+			'TRANS INM/ Laura Gomez R (C',
+			valued('2026-05-31')
+		),
 		leg('own', 'caixa', '2026-05-31', 500, 'TRANSFER INMEDIATA', { notes: 'LAURA GOMEZ RUIZ' }),
 		leg('partner', 'caixa', '2026-06-01', 500, 'MARC VIDAL TORRES', { notes: 'Fondo común' })
 	];
@@ -147,8 +158,22 @@ console.log('\nSeveral candidates');
 }
 {
 	const legs = [
-		leg('toCaixa', 'bankinter', '2026-08-31', -500, 'TRANS INM/ Laura Gomez R (C'),
-		leg('toRev', 'bankinter', '2026-08-31', -500, 'TRANS INM/ Laura Gomez Ruiz'),
+		leg(
+			'toCaixa',
+			'bankinter',
+			'2026-08-31',
+			-500,
+			'TRANS INM/ Laura Gomez R (C',
+			valued('2026-08-29')
+		),
+		leg(
+			'toRev',
+			'bankinter',
+			'2026-08-31',
+			-500,
+			'TRANS INM/ Laura Gomez Ruiz',
+			valued('2026-08-29')
+		),
 		leg('caixa', 'caixa', '2026-08-29', 500, 'TRANSFER INMEDIATA', { notes: 'LAURA GOMEZ RUIZ' }),
 		leg('rev', 'revolut', '2026-08-29', 500, 'Pago de LAURA GOMEZ RUIZ')
 	];
@@ -214,6 +239,30 @@ console.log('\nSeveral candidates');
 		'wrong digits on the account only lose the hint',
 		run(saved).suggestions.get('out')?.length === 2
 	);
+}
+
+console.log('\nBooking date and value date');
+{
+	// Sent on Thursday night, booked on Friday by the sending bank.
+	const legs = [
+		leg('out', 'bankinter', '2026-09-25', -500, 'TRANS INM/ Laura Gomez', valued('2026-09-24')),
+		leg('in', 'revolut', '2026-09-24', 500, 'Pago de LAURA GOMEZ', {
+			accountingDate: new Date('2026-09-24T21:14:23Z'),
+			...valued('2026-09-26') // settled later: says nothing about when it arrived
+		})
+	];
+	const [pair] = matchTransfers(legs, new Set(['out'])).links;
+	check('late-night payment counts as the same day', pair?.daysDiff === 0);
+	check('a later value date is ignored', day(movementDate(legs[1])) === '24 Sep 2026');
+	check(
+		'no value date: the booking date',
+		day(movementDate({ ...legs[0], valueDate: null })) === '25 Sep 2026'
+	);
+	check(
+		'dates sent as JSON work too',
+		day(movementDate(JSON.parse(JSON.stringify(legs[0])))) === '24 Sep 2026'
+	);
+	check('near midnight the day does not shift', day('2026-09-24T23:50:00.000Z') === '24 Sep 2026');
 }
 
 console.log('\nIdentical twins');

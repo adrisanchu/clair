@@ -324,7 +324,8 @@ the links and returns the open options.
 - **Evidence** (`TRANSFER_SCORE` in `$lib/constants/transfers.ts`): the other party's IBAN digits
   matching the account's `iban_last4` (a mismatch counts for nothing), shared person name, one leg
   naming the other's bank, past links for the same description, ATM + cash account, both flagged,
-  days apart. A pair is linked only when it scores enough AND clearly beats every competing pair.
+  days apart (by `movementDate()` in `$lib/datetime.ts`: the earlier of booking and value date, since
+  Bankinter books weekend and late-night payments days later). A pair is linked only when it scores enough AND clearly beats every competing pair.
   Otherwise it's a suggestion in the import results.
 - **After changing a rule or weight**, run `npm run backtest:transfers` (read-only replay of every
   past import against the stored links; `-- --file=<export>` also tries a new file).

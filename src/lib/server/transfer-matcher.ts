@@ -7,6 +7,7 @@ import {
 	TRANSFER_MAX_SUGGESTIONS,
 	TRANSFER_SCORE
 } from '$lib/constants/transfers.js';
+import { movementDate } from '$lib/datetime.js';
 
 /**
  * Decides which transactions are the two sides of one transfer. Pure: no DB access, so the import,
@@ -23,6 +24,7 @@ export interface MatchLeg {
 	/** Last 4 IBAN digits of this leg's own account. */
 	ibanLast4: string | null;
 	accountingDate: Date;
+	valueDate: Date | null;
 	amount: number;
 	currency: string;
 	description: string;
@@ -95,15 +97,12 @@ function calendarDays(a: Date, b: Date): number {
 	return Math.abs(utcDay(a) - utcDay(b));
 }
 
-/**
- * Days apart as evidence. Some banks book a weekend payment on the following Monday, so a
- * Saturday or Sunday against that Monday counts as the same day.
- */
-function bookingGap(a: Date, b: Date): number {
-	const [first, last] = a <= b ? [a, b] : [b, a];
-	const days = calendarDays(first, last);
-	const weekend = first.getUTCDay() === 6 || first.getUTCDay() === 0;
-	return weekend && last.getUTCDay() === 1 && days <= 2 ? 0 : days;
+/** Days between the two movements, whatever day each bank booked them on. */
+export function movementGap(
+	a: Pick<MatchLeg, 'accountingDate' | 'valueDate'>,
+	b: Pick<MatchLeg, 'accountingDate' | 'valueDate'>
+): number {
+	return calendarDays(movementDate(a), movementDate(b));
 }
 
 /** Per-leg text, folded and split once instead of once per pair. */
@@ -171,7 +170,8 @@ function scorePair(
 	const outText = texts.get(out.id)!;
 	const inText = texts.get(inn.id)!;
 	const reasons: MatchReason[] = [];
-	let score = TRANSFER_SCORE.perDay * bookingGap(out.accountingDate, inn.accountingDate);
+	const daysDiff = movementGap(out, inn);
+	let score = TRANSFER_SCORE.perDay * daysDiff;
 
 	// Positive evidence only: a mismatch can just mean the account was saved with other digits.
 	const ibanMatches = (a: MatchLeg, b: MatchLeg) =>
@@ -220,7 +220,7 @@ function scorePair(
 		inId: inn.id,
 		score,
 		reasons,
-		daysDiff: calendarDays(out.accountingDate, inn.accountingDate)
+		daysDiff
 	};
 }
 
