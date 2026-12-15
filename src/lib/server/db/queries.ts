@@ -20,6 +20,7 @@ import { movementDate } from '$lib/datetime.js';
 import { PRIMARY_CURRENCY, parseCurrencyFromDescription } from '$lib/currencies.js';
 import { TRANSFER_MATCH_WINDOW_DAYS } from '$lib/constants/transfers.js';
 import { scoreTransferCandidates } from '$lib/server/transfer-detector.js';
+import { movementGap } from '$lib/server/transfer-matcher.js';
 import type { CategoryKind } from '$lib/constants/categories.js';
 
 export const TX_PAGE_SIZE = 25;
@@ -1013,7 +1014,7 @@ export async function queryTransferCandidates(
 				...toLeg(c),
 				crossCurrency: false,
 				impliedRate: null,
-				daysDiff: days
+				daysDiff: movementGap(source, c)
 			});
 			continue;
 		}
@@ -1028,7 +1029,7 @@ export async function queryTransferCandidates(
 				...toLeg(c),
 				crossCurrency: true,
 				impliedRate: eurAmt > 0 ? foreignAmt / eurAmt : null,
-				daysDiff: days
+				daysDiff: movementGap(source, c)
 			});
 		}
 	}
@@ -1166,7 +1167,7 @@ export async function queryPairableTransactions(
 				...toLeg(r),
 				crossCurrency,
 				impliedRate: crossCurrency && oneEur && eurAmt > 0 ? foreignAmt / eurAmt : null,
-				daysDiff: dayDiff(source.accountingDate, r.accountingDate)
+				daysDiff: movementGap(source, r)
 			};
 		});
 

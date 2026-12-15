@@ -36,6 +36,7 @@ const rows: Row[] = (
 	await sql`
 		SELECT t.id, t.bank_account_id, b.display_name, b.institution_name, b.account_type,
 		       b.bank_profile_id, t.accounting_date AT TIME ZONE 'UTC' AS accounting_date,
+		       t.value_date AT TIME ZONE 'UTC' AS value_date,
 		       t.amount, t.currency, t.description, t.notes, t.is_transfer,
 		       t.transfer_counterpart_id, COALESCE(u.uploaded_at, t.created_at)::text AS batch
 		FROM core.transactions t
@@ -50,6 +51,7 @@ const rows: Row[] = (
 	institutionName: r.institution_name,
 	accountType: r.account_type,
 	accountingDate: r.accounting_date,
+	valueDate: r.value_date,
 	amount: parseFloat(r.amount),
 	currency: r.currency,
 	description: r.description,

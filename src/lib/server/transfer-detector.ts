@@ -46,6 +46,7 @@ const matchLegColumns = {
 	institutionName: bankAccounts.institutionName,
 	accountType: bankAccounts.accountType,
 	accountingDate: transactions.accountingDate,
+	valueDate: transactions.valueDate,
 	amount: transactions.amount,
 	currency: transactions.currency,
 	description: transactions.description,
