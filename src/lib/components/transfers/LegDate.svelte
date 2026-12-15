@@ -12,9 +12,11 @@
 	const booked = $derived(formatDay(leg.accountingDate));
 </script>
 
-<span class="tabular-nums">{moved}</span>{#if booked !== moved}<span
-		class="tabular-nums"
+<!-- Breaks only between the two dates, never inside one. -->
+<span class="whitespace-nowrap tabular-nums"
+	>{moved}{#if booked !== moved}&nbsp;·{/if}</span
+>{#if booked !== moved}{' '}<span
+		class="whitespace-nowrap tabular-nums"
 		title="The bank booked this on {booked}, but it took effect on {moved} (value date)"
-	>
-		· booked {booked}</span
+		>booked {booked}</span
 	>{/if}
