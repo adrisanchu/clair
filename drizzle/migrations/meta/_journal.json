@@ -141,6 +141,13 @@
       "when": 1797284119900,
       "tag": "0020_category_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797327172260,
+      "tag": "0021_transaction_securities",
+      "breakpoints": true
     }
   ]
 }

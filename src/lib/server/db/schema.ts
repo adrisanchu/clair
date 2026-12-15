@@ -15,6 +15,7 @@ import { relations, sql } from 'drizzle-orm';
 import { authUser } from './auth.schema';
 // Relative (not $lib): drizzle-kit loads this file outside SvelteKit's alias resolution.
 import { CATEGORY_KINDS } from '../../constants/categories';
+import { SECURITY_EVENTS } from '../../constants/securities';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -22,6 +23,9 @@ const coreSchema = pgSchema('core');
 
 // ─── Enums ─────────────────────────────────────────────────────────────────
 // Enums live in the public schema (Postgres default) for simplicity.
+
+// Declared in $lib/constants so parsers and UI share the same list.
+export const securityEventEnum = pgEnum('security_event', SECURITY_EVENTS);
 
 export const accountStatusEnum = pgEnum('account_status', ['no_data', 'active']);
 
@@ -174,6 +178,9 @@ export const transactions = coreSchema.table(
 		// Fee/commission portion, stored as a non-negative value in `currency`. A fee is always
 		// a cost: net `amount` = gross − fee. Gross is derivable as `amount + fee`.
 		fee: numeric('fee', { precision: 15, scale: 4 }).default('0').notNull(),
+		// Tax withheld by the bank, in `currency` (e.g. on dividends and interest). Like `fee` it is
+		// already part of net `amount` = gross − fee − tax. Signed: negative is a tax refund.
+		tax: numeric('tax', { precision: 15, scale: 4 }).default('0').notNull(),
 		currency: text('currency').notNull(),
 		amountEur: numeric('amount_eur', { precision: 15, scale: 4 }),
 		amountOriginal: numeric('amount_original', { precision: 15, scale: 4 }),
@@ -182,6 +189,9 @@ export const transactions = coreSchema.table(
 		description: text('description').notNull(),
 		creditorName: text('creditor_name'),
 		debtorName: text('debtor_name'),
+		// Last 4 digits of the other party's IBAN, when the bank exports it. Never the full IBAN,
+		// same as bank_accounts.iban_last4, which it is matched against to link transfers.
+		counterpartyIbanLast4: text('counterparty_iban_last4'),
 
 		// Bank-file value exactly as imported (immutable raw); null when the file had no category
 		category: text('category'),
@@ -259,6 +269,28 @@ export const transactions = coreSchema.table(
 		index('transactions_transfer_idx').on(t.transferCounterpartId),
 		index('transactions_conversion_idx').on(t.conversionId)
 	]
+);
+
+// ─── Securities ────────────────────────────────────────────────────────────
+// What a broker row bought, sold or paid out, one row per transaction. The transaction holds the
+// cash side; this holds the asset side. `price` is the execution price, not a market value.
+
+export const transactionSecurities = coreSchema.table(
+	'transaction_securities',
+	{
+		transactionId: text('transaction_id')
+			.primaryKey()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		eventType: securityEventEnum('event_type').notNull(),
+		isin: text('isin'),
+		name: text('name').notNull(),
+		assetClass: text('asset_class'), // as exported, e.g. 'STOCK'
+		// Always positive. On a buy/sell: the quantity traded. On a dividend: the quantity HELD,
+		// so only buys and sells may be added up into a position.
+		shares: numeric('shares', { precision: 20, scale: 10 }),
+		price: numeric('price', { precision: 20, scale: 10 }) // per share, in the row's currency
+	},
+	(t) => [index('transaction_securities_isin_idx').on(t.isin)]
 );
 
 // ─── Per-user category overrides ──────────────────────────────────────────
@@ -439,7 +471,11 @@ export const transactionsRelations = relations(transactions, ({ one, many }) => 
 		relationName: 'TransferPair'
 	}),
 	counterpartOf: many(transactions, { relationName: 'TransferPair' }),
-	overrides: many(transactionOverrides)
+	overrides: many(transactionOverrides),
+	security: one(transactionSecurities, {
+		fields: [transactions.id],
+		references: [transactionSecurities.transactionId]
+	})
 }));
 
 export const transactionOverridesRelations = relations(transactionOverrides, ({ one }) => ({
