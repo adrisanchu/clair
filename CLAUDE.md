@@ -208,6 +208,7 @@ npm run db:studio        # open Drizzle Studio (DB GUI at localhost:4983) — pr
 npm run auth:schema      # after editing auth.ts
 npm run db:generate      # after editing schema.ts — needs a TTY, run in a terminal
 npm run db:migrate       # apply pending migrations to PREVIEW (.env)
+npm run backtest:transfers  # read-only: replay past imports through the transfer matcher
 ```
 
 ## Environment Variables
@@ -309,6 +310,24 @@ carry one (DB `CHECK categories_top_level_kind_chk`); a subcategory's `null` mea
 - Transfers are **not** a kind: they relate two rows and stay in `transactions.isTransfer`
   (an unlinked transfer is an orphan to pair; an investment has no counterpart to link).
 - The dashboard rolling balance does not use kinds yet (a flows chart is planned).
+
+### Transfer matching
+
+`matchTransfers()` in `src/lib/server/transfer-matcher.ts` (pure, no DB) decides which rows are two
+sides of one transfer. `detectAndLinkTransfers()` in `transfer-detector.ts` loads the rows, writes
+the links and returns the open options.
+
+- **Eligible:** different accounts, same currency, mirrored amount, ≤ 3 days apart, posted, no
+  Bizum. **Either** leg may carry `isTransfer`, and either may be the new one: banks often label
+  only their own side, and the AI flags rows *after* detection has run.
+- **Evidence** (`TRANSFER_SCORE` in `$lib/constants/transfers.ts`): shared person name, one leg
+  naming the other's bank, past links for the same description, ATM + cash account, both flagged,
+  days apart. A pair is linked only when it scores enough AND clearly beats every competing pair.
+  Otherwise it's a suggestion in the import results.
+- **After changing a rule or weight**, run `npm run backtest:transfers` (read-only replay of every
+  past import against the stored links; `-- --file=<export>` also tries a new file).
+- The AI never sets `isTransfer` on person-to-person payments (`PERSON_TO_PERSON_PATTERN`): they are
+  real spending, and transfers are excluded from reports.
 
 ### AI availability check
 
