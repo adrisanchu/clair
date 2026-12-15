@@ -21,6 +21,7 @@
 		labelFormatter = defaultFormatter,
 		labelClassName,
 		formatter,
+		valueFormatter,
 		nameKey,
 		color,
 		...restProps
@@ -45,6 +46,13 @@
 				}
 			]
 		>;
+		/** Format just the value of the default row (keeps the indicator + label layout). */
+		valueFormatter?: (
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			value: any,
+			item: TooltipPayload,
+			data: Record<string, unknown> | null
+		) => string | number;
 	} = $props();
 
 	const chart = useChart();
@@ -168,7 +176,13 @@
 							</div>
 							{#if item.value !== undefined}
 								<span class="font-mono font-medium text-foreground tabular-nums">
-									{item.value.toLocaleString()}
+									{valueFormatter
+										? valueFormatter(
+												item.value,
+												item,
+												chartCtx.tooltip.data as Record<string, unknown> | null
+											)
+										: item.value.toLocaleString()}
 								</span>
 							{/if}
 						</div>

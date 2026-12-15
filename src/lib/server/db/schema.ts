@@ -8,10 +8,13 @@ import {
 	integer,
 	jsonb,
 	uniqueIndex,
-	index
+	index,
+	check
 } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import { authUser } from './auth.schema';
+// Relative (not $lib): drizzle-kit loads this file outside SvelteKit's alias resolution.
+import { CATEGORY_KINDS } from '../../constants/categories';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -46,6 +49,10 @@ export const conversionConfidenceEnum = pgEnum('conversion_confidence', [
 	'confirmed',
 	'manual'
 ]);
+
+// How a category's rows count in reports (expense / income / investment) — see
+// $lib/constants/categories.ts.
+export const categoryKindEnum = pgEnum('category_kind', CATEGORY_KINDS);
 
 // ─── Workspaces ────────────────────────────────────────────────────────────
 
@@ -323,12 +330,19 @@ export const categories = coreSchema.table(
 		parentId: text('parent_id'),
 		name: text('name').notNull(),
 		color: text('color').default('#6b7280').notNull(),
+		// Reporting kind. Always set on top-level categories (API-enforced); on a subcategory
+		// null = "same as parent". Effective kind: own ?? parent ?? 'expense' (effectiveKind()).
+		kind: categoryKindEnum('kind'),
 		sortOrder: integer('sort_order').default(0).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull()
 	},
 	// A category name is a workspace-wide label (transactions reference it by text, so two
 	// same-named categories would be an ambiguous label). Unique per workspace, across levels.
-	(t) => [uniqueIndex('categories_workspace_name_idx').on(t.workspaceId, t.name)]
+	(t) => [
+		uniqueIndex('categories_workspace_name_idx').on(t.workspaceId, t.name),
+		// A top-level category must carry a kind; only subcategories may inherit (null).
+		check('categories_top_level_kind_chk', sql`${t.parentId} IS NOT NULL OR ${t.kind} IS NOT NULL`)
+	]
 );
 
 // ─── Cost groups ───────────────────────────────────────────────────────────

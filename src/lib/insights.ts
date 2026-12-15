@@ -4,15 +4,18 @@
  *
  * Conventions across all builders:
  *  - Categories are rolled up to their **top-level** parent (max 1 level of nesting).
- *  - The `Income` category is excluded — the breakdown is about spend.
+ *  - Only **expense-kind** rows count: income and investment categories (by their effective
+ *    kind, see `effectiveKind`) are excluded — the breakdown is about spend.
  *  - Net sums are **sign-flipped** so spend reads positive (raw spend is negative).
  *  - Entries whose flipped amount is ≤ 0 (net inflow) are dropped from donut/list.
  */
 
 import {
-	INCOME_CATEGORY,
 	UNCATEGORIZED_LABEL,
-	TIMELINE_DEFAULT_SERIES
+	TIMELINE_DEFAULT_SERIES,
+	DEFAULT_CATEGORY_KIND,
+	effectiveKind,
+	type CategoryKind
 } from '$lib/constants/categories.js';
 import type { BreakdownSum, BreakdownTimeSum } from '$lib/server/db/queries.js';
 
@@ -24,6 +27,7 @@ export interface CategoryLite {
 	name: string;
 	parentId: string | null;
 	color: string;
+	kind: CategoryKind | null;
 	sortOrder: number;
 }
 
@@ -68,6 +72,10 @@ interface Resolved {
 	leafName: string | null;
 	leafColor: string;
 	leafSort: number;
+	/** Effective kind of the label itself (a subcategory may override its parent's). */
+	kind: CategoryKind;
+	/** Effective kind of the top-level category. */
+	topKind: CategoryKind;
 }
 
 function indexCategories(categories: CategoryLite[]) {
@@ -93,7 +101,9 @@ function resolve(
 			topSort: Number.MAX_SAFE_INTEGER,
 			leafName: null,
 			leafColor: DEFAULT_COLOR,
-			leafSort: 0
+			leafSort: 0,
+			kind: DEFAULT_CATEGORY_KIND,
+			topKind: DEFAULT_CATEGORY_KIND
 		};
 	}
 	const rec = byName.get(label);
@@ -105,7 +115,9 @@ function resolve(
 			topSort: Number.MAX_SAFE_INTEGER - 1,
 			leafName: null,
 			leafColor: DEFAULT_COLOR,
-			leafSort: 0
+			leafSort: 0,
+			kind: DEFAULT_CATEGORY_KIND,
+			topKind: DEFAULT_CATEGORY_KIND
 		};
 	}
 	if (rec.parentId) {
@@ -117,7 +129,9 @@ function resolve(
 				topSort: parent.sortOrder,
 				leafName: rec.name,
 				leafColor: rec.color,
-				leafSort: rec.sortOrder
+				leafSort: rec.sortOrder,
+				kind: effectiveKind(rec, parent),
+				topKind: effectiveKind(parent)
 			};
 		}
 	}
@@ -127,12 +141,14 @@ function resolve(
 		topSort: rec.sortOrder,
 		leafName: null,
 		leafColor: rec.color,
-		leafSort: rec.sortOrder
+		leafSort: rec.sortOrder,
+		kind: effectiveKind(rec),
+		topKind: effectiveKind(rec)
 	};
 }
 
 /**
- * Roll raw category sums up to top-level, drop income + net-inflow buckets, flip sign,
+ * Roll raw category sums up to top-level, drop non-expense kinds + net-inflow buckets, flip sign,
  * and rank by the category `sortOrder` (the display order). Powers the donut.
  */
 export function buildCategoryBreakdown(
@@ -144,7 +160,7 @@ export function buildCategoryBreakdown(
 
 	for (const { label, net } of sums) {
 		const r = resolve(label, byName, byId);
-		if (r.topName === INCOME_CATEGORY) continue;
+		if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 		const cur = acc.get(r.topName) ?? { color: r.topColor, sort: r.topSort, net: 0 };
 		cur.net += net;
 		acc.set(r.topName, cur);
@@ -188,7 +204,7 @@ export function buildCostGroupDetail(
 
 	for (const { label, net } of sums) {
 		const r = resolve(label, byName, byId);
-		if (r.topName === INCOME_CATEGORY) continue;
+		if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 		const top = acc.get(r.topName) ?? {
 			color: r.topColor,
 			sort: r.topSort,
@@ -234,7 +250,7 @@ export function buildCostGroupDetail(
 
 /**
  * Pivot time-bucketed sums into per-series lines. For `category` the series key is the
- * top-level parent (income excluded); for `costGroup` it is the group label. Values are
+ * top-level parent (non-expense kinds excluded); for `costGroup` it is the group label. Values are
  * sign-flipped spend; series are ranked by total spend descending.
  *
  * @param colorFor resolves a series name to its stored color (falls back to gray).
@@ -258,7 +274,7 @@ export function buildTimeSeries(
 			name = label;
 		} else {
 			const r = resolve(label, byName, byId);
-			if (r.topName === INCOME_CATEGORY) continue;
+			if (r.kind !== 'expense') continue; // income / investment rows aren't spending
 			name = r.topName;
 		}
 		const byBucket = acc.get(name) ?? new Map<string, number>();
@@ -310,4 +326,124 @@ export function rangeStart(range: RangeKey, now: Date = new Date()): Date | unde
 		case 'all':
 			return undefined;
 	}
+}
+
+// ─── Investments ───────────────────────────────────────────────────────────────
+
+/** Series labels of the investments chart. */
+export const INVESTMENT_SERIES = { invested: 'Net invested', returns: 'Returns' } as const;
+
+export interface InvestmentSummary {
+	/** Period starts (ISO) inside the window, ascending. */
+	buckets: string[];
+	/** Cumulative "Net invested" and "Returns" lines (values carry pre-window history). */
+	series: SeriesLine[];
+	/** All-time totals, independent of the window. */
+	totals: {
+		/** Purchases − sales of investment-kind categories (cost basis), positive when invested. */
+		netInvested: number;
+		/** Income-kind rows under an investment-kind parent (dividends, interest − reversals). */
+		returns: number;
+		/** returns / netInvested × 100; null when nothing is invested. */
+		yieldPct: number | null;
+	};
+}
+
+/**
+ * Start of the period bucket containing `date`, as Postgres `DATE_TRUNC` computes it for
+ * the timeline query (ISO weeks start on Monday). Returns `yyyy-MM-dd`.
+ */
+export function bucketStart(date: Date, granularity: 'week' | 'month' | 'quarter'): string {
+	const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+	if (granularity === 'week') {
+		const dow = (d.getUTCDay() + 6) % 7; // Monday = 0
+		d.setUTCDate(d.getUTCDate() - dow);
+	} else {
+		const month = granularity === 'quarter' ? Math.floor(d.getUTCMonth() / 3) * 3 : d.getUTCMonth();
+		d.setUTCMonth(month, 1);
+	}
+	return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Build the investments view from the per-(bucket, label) sums of the category timeline,
+ * queried over ALL time so the running totals include pre-window history.
+ *
+ *  - Net invested: −(signed sum) of investment-kind rows — a purchase (−1,840) adds 1,840,
+ *    a sale (+1,222) subtracts it. Cumulative.
+ *  - Returns: signed sum of income-kind rows whose top-level category is investment-kind
+ *    (e.g. Investments › Returns), so a reversed dividend cancels its dividend. Cumulative.
+ *
+ * Only buckets on/after `windowStart` (already bucket-aligned, see `bucketStart`) are
+ * emitted. Returns null when the workspace has no investment activity at all.
+ */
+export function buildInvestmentSeries(
+	rows: BreakdownTimeSum[],
+	categories: CategoryLite[],
+	windowStart: string | null = null
+): InvestmentSummary | null {
+	const { byName, byId } = indexCategories(categories);
+	const invested = new Map<string, number>();
+	const returns = new Map<string, number>();
+	const allBuckets = new Set<string>();
+	let any = false;
+
+	for (const { bucket, label, net } of rows) {
+		allBuckets.add(bucket);
+		const r = resolve(label, byName, byId);
+		if (r.kind === 'investment') {
+			invested.set(bucket, (invested.get(bucket) ?? 0) - net);
+			any = true;
+		} else if (r.kind === 'income' && r.topKind === 'investment') {
+			returns.set(bucket, (returns.get(bucket) ?? 0) + net);
+			any = true;
+		}
+	}
+	if (!any) return null;
+
+	const sorted = [...allBuckets].sort();
+	const buckets: string[] = [];
+	const investedPts: { bucket: string; value: number }[] = [];
+	const returnsPts: { bucket: string; value: number }[] = [];
+	let runInvested = 0;
+	let runReturns = 0;
+	for (const b of sorted) {
+		runInvested += invested.get(b) ?? 0;
+		runReturns += returns.get(b) ?? 0;
+		if (windowStart !== null && b < windowStart) continue;
+		buckets.push(b);
+		investedPts.push({ bucket: b, value: runInvested });
+		returnsPts.push({ bucket: b, value: runReturns });
+	}
+
+	// Colors from the workspace's own categories: the first investment-kind top-level, and
+	// the first income-kind subcategory under one (falls back to the neutral gray).
+	const investTop = categories.find((c) => c.parentId === null && c.kind === 'investment');
+	const returnsCat = categories.find((c) => {
+		if (c.parentId === null || c.kind !== 'income') return false;
+		return byId.get(c.parentId)?.kind === 'investment';
+	});
+
+	return {
+		buckets,
+		series: [
+			{
+				name: INVESTMENT_SERIES.invested,
+				color: investTop?.color ?? DEFAULT_COLOR,
+				total: runInvested,
+				points: investedPts
+			},
+			{
+				name: INVESTMENT_SERIES.returns,
+				color: returnsCat?.color ?? DEFAULT_COLOR,
+				total: runReturns,
+				points: returnsPts
+			}
+		],
+		totals: {
+			netInvested: runInvested,
+			returns: runReturns,
+			yieldPct: runInvested > 0 ? (runReturns / runInvested) * 100 : null
+		}
+	};
 }

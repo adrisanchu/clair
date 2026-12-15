@@ -24,6 +24,7 @@ if (!DATABASE_URL) {
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { and, eq, isNull } from 'drizzle-orm';
+import type { CategoryKind } from '../src/lib/constants/categories.js';
 
 const args = Object.fromEntries(
 	process.argv
@@ -55,21 +56,22 @@ if (!ws) {
 
 console.log(`Seeding categories for workspace "${ws.name}" (${workspaceId})...`);
 
-const defaults = [
-	{ name: 'Restaurants', color: '#f97316', sortOrder: 0 },
-	{ name: 'Coffee', color: '#a16207', sortOrder: 1 },
-	{ name: 'Groceries', color: '#16a34a', sortOrder: 2 },
-	{ name: 'Transport', color: '#2563eb', sortOrder: 3 },
-	{ name: 'Travel', color: '#7c3aed', sortOrder: 4 },
-	{ name: 'Sports', color: '#0891b2', sortOrder: 5 },
-	{ name: 'Health', color: '#dc2626', sortOrder: 6 },
-	{ name: 'Subscriptions', color: '#9333ea', sortOrder: 7 },
-	{ name: 'Transfers', color: '#6b7280', sortOrder: 8 },
-	{ name: 'Savings', color: '#15803d', sortOrder: 9 },
-	{ name: 'Shopping', color: '#db2777', sortOrder: 10 },
-	{ name: 'Utilities', color: '#b45309', sortOrder: 11 },
-	{ name: 'Income', color: '#059669', sortOrder: 12 },
-	{ name: 'Other', color: '#78716c', sortOrder: 13 }
+// Income counts as income and Savings as investment in reports; the rest are expenses.
+const defaults: { name: string; color: string; kind: CategoryKind; sortOrder: number }[] = [
+	{ name: 'Restaurants', color: '#f97316', kind: 'expense', sortOrder: 0 },
+	{ name: 'Coffee', color: '#a16207', kind: 'expense', sortOrder: 1 },
+	{ name: 'Groceries', color: '#16a34a', kind: 'expense', sortOrder: 2 },
+	{ name: 'Transport', color: '#2563eb', kind: 'expense', sortOrder: 3 },
+	{ name: 'Travel', color: '#7c3aed', kind: 'expense', sortOrder: 4 },
+	{ name: 'Sports', color: '#0891b2', kind: 'expense', sortOrder: 5 },
+	{ name: 'Health', color: '#dc2626', kind: 'expense', sortOrder: 6 },
+	{ name: 'Subscriptions', color: '#9333ea', kind: 'expense', sortOrder: 7 },
+	{ name: 'Transfers', color: '#6b7280', kind: 'expense', sortOrder: 8 },
+	{ name: 'Savings', color: '#15803d', kind: 'investment', sortOrder: 9 },
+	{ name: 'Shopping', color: '#db2777', kind: 'expense', sortOrder: 10 },
+	{ name: 'Utilities', color: '#b45309', kind: 'expense', sortOrder: 11 },
+	{ name: 'Income', color: '#059669', kind: 'income', sortOrder: 12 },
+	{ name: 'Other', color: '#78716c', kind: 'expense', sortOrder: 13 }
 ];
 
 // Fetch existing top-level category names to skip duplicates

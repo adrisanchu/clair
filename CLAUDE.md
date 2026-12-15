@@ -292,6 +292,24 @@ All shared constants live in `src/lib/constants/` as separate files grouped by d
 - Do **not** duplicate constants in a sibling `constants.ts` inside a component folder — import from `$lib/constants/` instead.
 - Server-only constants (e.g. a model ID, a batch size) can still live in `$lib/constants/` — being importable from the client doesn't mean the client must use them.
 
+### Category kind (expense / income / investment)
+
+Each category has a `kind` that decides how its rows count in reports. Top-level categories always
+carry one (DB `CHECK categories_top_level_kind_chk`); a subcategory's `null` means "same as parent".
+**Effective kind = own ?? parent's ?? `expense`**; a label with no category row also counts as expense.
+
+- Shared rules live in `$lib/constants/categories.ts`: `effectiveKind()` and `kindAfterMove()`
+  (re-nesting never changes a category's effective kind). SQL twin: `effectiveKindSql` in
+  `queries.ts` (looks the effective label up in the row's account's workspace).
+- Spending (insights donut/timeline/cost-group detail, the Expenses tab + its count) = expense-kind
+  only. Never test category *names* (the old `INCOME_CATEGORY` is gone).
+- Investments: net invested = −Σ investment-kind rows (purchases − sales, cost basis);
+  returns = income-kind rows under an investment-kind top-level. `buildInvestmentSeries()`
+  (insights) and `queryNetInvested()` (account cards). No market value — cash movements only.
+- Transfers are **not** a kind: they relate two rows and stay in `transactions.isTransfer`
+  (an unlinked transfer is an orphan to pair; an investment has no counterpart to link).
+- The dashboard rolling balance does not use kinds yet (a flows chart is planned).
+
 ### AI availability check
 
 `isAiAvailable()` in `src/lib/server/ai/tagger.ts` checks only that `ANTHROPIC_API_KEY` is set. A more accurate name would be `isAiConfigured()`. It does **not** guarantee the key is valid, that the account has credits, or that Anthropic's API is reachable.

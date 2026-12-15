@@ -164,6 +164,7 @@
 				currency={account.currency}
 				balanceEur={account.balanceEur}
 				eurPartial={account.eurPartial}
+				netInvested={account.netInvested ?? 0}
 			/>
 
 			<!-- Stats row -->

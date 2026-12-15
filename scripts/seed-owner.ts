@@ -107,20 +107,20 @@ if (!workspaceId) {
 
 	// Seed default categories for the new workspace
 	await db.insert(categories).values([
-		{ workspaceId, name: 'Restaurants', color: '#f97316', sortOrder: 0 },
-		{ workspaceId, name: 'Coffee', color: '#a16207', sortOrder: 1 },
-		{ workspaceId, name: 'Groceries', color: '#16a34a', sortOrder: 2 },
-		{ workspaceId, name: 'Transport', color: '#2563eb', sortOrder: 3 },
-		{ workspaceId, name: 'Travel', color: '#7c3aed', sortOrder: 4 },
-		{ workspaceId, name: 'Sports', color: '#0891b2', sortOrder: 5 },
-		{ workspaceId, name: 'Health', color: '#dc2626', sortOrder: 6 },
-		{ workspaceId, name: 'Subscriptions', color: '#9333ea', sortOrder: 7 },
-		{ workspaceId, name: 'Transfers', color: '#6b7280', sortOrder: 8 },
-		{ workspaceId, name: 'Savings', color: '#15803d', sortOrder: 9 },
-		{ workspaceId, name: 'Shopping', color: '#db2777', sortOrder: 10 },
-		{ workspaceId, name: 'Utilities', color: '#b45309', sortOrder: 11 },
-		{ workspaceId, name: 'Income', color: '#059669', sortOrder: 12 },
-		{ workspaceId, name: 'Other', color: '#78716c', sortOrder: 13 }
+		{ workspaceId, name: 'Restaurants', color: '#f97316', kind: 'expense', sortOrder: 0 },
+		{ workspaceId, name: 'Coffee', color: '#a16207', kind: 'expense', sortOrder: 1 },
+		{ workspaceId, name: 'Groceries', color: '#16a34a', kind: 'expense', sortOrder: 2 },
+		{ workspaceId, name: 'Transport', color: '#2563eb', kind: 'expense', sortOrder: 3 },
+		{ workspaceId, name: 'Travel', color: '#7c3aed', kind: 'expense', sortOrder: 4 },
+		{ workspaceId, name: 'Sports', color: '#0891b2', kind: 'expense', sortOrder: 5 },
+		{ workspaceId, name: 'Health', color: '#dc2626', kind: 'expense', sortOrder: 6 },
+		{ workspaceId, name: 'Subscriptions', color: '#9333ea', kind: 'expense', sortOrder: 7 },
+		{ workspaceId, name: 'Transfers', color: '#6b7280', kind: 'expense', sortOrder: 8 },
+		{ workspaceId, name: 'Savings', color: '#15803d', kind: 'investment', sortOrder: 9 },
+		{ workspaceId, name: 'Shopping', color: '#db2777', kind: 'expense', sortOrder: 10 },
+		{ workspaceId, name: 'Utilities', color: '#b45309', kind: 'expense', sortOrder: 11 },
+		{ workspaceId, name: 'Income', color: '#059669', kind: 'income', sortOrder: 12 },
+		{ workspaceId, name: 'Other', color: '#78716c', kind: 'expense', sortOrder: 13 }
 	]);
 	console.log('  Default categories seeded.');
 }

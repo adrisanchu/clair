@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
 import { categories } from '$lib/server/db/schema.js';
+import { CATEGORY_KINDS, isCategoryKind, kindAfterMove } from '$lib/constants/categories.js';
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -16,7 +17,9 @@ async function getOwnedCategory(categoryId: string, workspaceId: string) {
 }
 
 // ─── PATCH /api/settings/categories/[id] ─────────────────────────────────────
-// Update name, color, sortOrder, or parentId. Owner only.
+// Update name, color, kind, sortOrder, or parentId. Owner only.
+// kind: top-level categories always carry one; null on a subcategory = same as parent.
+// Re-nesting without an explicit kind keeps the effective kind stable (kindAfterMove).
 // When name changes: propagates to transactions.category, transactions.category_ai,
 // transactions.category_override, and transaction_overrides.category within the
 // workspace (atomic DB transaction).
@@ -30,15 +33,21 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	const existing = await getOwnedCategory(params.id, workspaceId);
 
 	const body = await request.json();
-	const { name, color, sortOrder, parentId } = body;
+	const { name, color, sortOrder, parentId, kind } = body;
 
 	if (
 		name === undefined &&
 		color === undefined &&
 		sortOrder === undefined &&
-		parentId === undefined
+		parentId === undefined &&
+		kind === undefined
 	)
 		throw error(400, 'Nothing to update');
+
+	if (kind !== undefined && kind !== null && !isCategoryKind(kind))
+		throw error(400, `kind must be one of: ${CATEGORY_KINDS.join(', ')}`);
+	const willBeTopLevel = parentId !== undefined ? parentId === null : existing.parentId === null;
+	if (kind === null && willBeTopLevel) throw error(400, 'A top-level category needs a kind');
 
 	if (name !== undefined) {
 		if (!name?.trim()) throw error(400, 'name cannot be empty');
@@ -47,12 +56,14 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (color !== undefined && !COLOR_RE.test(color))
 		throw error(400, 'color must be a valid hex color (e.g. #f97316)');
 
+	let newParent: typeof existing | null = null;
 	if (parentId !== undefined && parentId !== null) {
 		const parent = await db.query.categories.findFirst({
 			where: and(eq(categories.id, parentId), eq(categories.workspaceId, workspaceId))
 		});
 		if (!parent) throw error(400, 'parentId not found in this workspace');
 		if (parent.parentId !== null) throw error(400, 'Cannot nest more than one level deep');
+		newParent = parent;
 	}
 
 	const newName = name !== undefined ? name.trim() : undefined;
@@ -74,6 +85,15 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (color !== undefined) patch.color = color;
 	if (sortOrder !== undefined) patch.sortOrder = sortOrder;
 	if (parentId !== undefined) patch.parentId = parentId;
+	if (kind !== undefined) {
+		patch.kind = kind; // explicit choice wins
+	} else if (parentId !== undefined && parentId !== existing.parentId) {
+		// Re-nested without an explicit kind: keep the effective kind stable.
+		const oldParent = existing.parentId
+			? await db.query.categories.findFirst({ where: eq(categories.id, existing.parentId) })
+			: null;
+		patch.kind = kindAfterMove(existing.kind, oldParent, newParent);
+	}
 
 	// Wrap in a transaction when renaming so propagation is atomic
 	const updated = await db.transaction(async (tx) => {

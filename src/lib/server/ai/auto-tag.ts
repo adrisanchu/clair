@@ -4,6 +4,7 @@ import { bankAccounts, categories, transactions } from '$lib/server/db/schema.js
 import { untaggedWhere } from '$lib/server/db/queries.js';
 import { isAiAvailable, tagBatch, type TagItem, type TagResult } from './tagger.js';
 import { CONFIDENCE_LOW, TAG_BATCH_SIZE } from '$lib/constants/ai.js';
+import { effectiveKind } from '$lib/constants/categories.js';
 
 type AbortReason = 'unconfigured' | 'api_error';
 
@@ -153,15 +154,20 @@ export async function countUntagged(accountIds: string[]): Promise<{ total: numb
 async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRowsResult> {
 	if (rows.length === 0) return { tagged: 0, skipped: 0 };
 
-	// Load workspace category names
+	// Load workspace categories with their effective kind (it tells the model how each one
+	// counts — e.g. a fund purchase belongs in an investment category, not an expense).
 	const workspaceCategories = await db
-		.select({ name: categories.name })
+		.select({ id: categories.id, name: categories.name, parentId: categories.parentId, kind: categories.kind })
 		.from(categories)
 		.where(eq(categories.workspaceId, workspaceId));
 
-	const categoryNames = workspaceCategories.map((c) => c.name);
-	console.info(`[AI] tagRows: workspace=${workspaceId} categories=${categoryNames.length}`);
-	if (categoryNames.length === 0) return { tagged: 0, skipped: rows.length };
+	const byId = new Map(workspaceCategories.map((c) => [c.id, c]));
+	const categoryOptions = workspaceCategories.map((c) => ({
+		name: c.name,
+		kind: effectiveKind(c, c.parentId ? byId.get(c.parentId) : null)
+	}));
+	console.info(`[AI] tagRows: workspace=${workspaceId} categories=${categoryOptions.length}`);
+	if (categoryOptions.length === 0) return { tagged: 0, skipped: rows.length };
 
 	// Build few-shot examples from recent user corrections
 	const fewShot = await buildFewShotExamples(workspaceId);
@@ -174,7 +180,7 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 		const batch = rows.slice(i, i + TAG_BATCH_SIZE);
 
 		console.info(`[AI] tagBatch: sending batch of ${batch.length} transactions`);
-		const outcome = await tagBatch(batch.map(toTagItem), categoryNames, fewShot);
+		const outcome = await tagBatch(batch.map(toTagItem), categoryOptions, fewShot);
 		if (!outcome.ok) {
 			console.warn(`[AI] tagBatch: aborted (${outcome.reason}) — ${rows.length - i} rows left untouched`);
 			return { tagged, skipped, aborted: outcome.reason };

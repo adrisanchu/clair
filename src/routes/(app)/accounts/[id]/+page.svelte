@@ -195,6 +195,7 @@
 				currency={data.account.currency}
 				balanceEur={data.account.balanceEur}
 				eurPartial={data.account.eurPartial}
+				netInvested={data.account.netInvested}
 				size="2xl"
 				colorize={false}
 			/>

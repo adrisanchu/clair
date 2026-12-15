@@ -18,6 +18,7 @@ import { db } from './index.js';
 import { transactions, bankAccounts, currencyConversions, csvUploads } from './schema.js';
 import { PRIMARY_CURRENCY, parseCurrencyFromDescription } from '$lib/currencies.js';
 import { TRANSFER_MATCH_WINDOW_DAYS } from '$lib/constants/transfers.js';
+import type { CategoryKind } from '$lib/constants/categories.js';
 
 export const TX_PAGE_SIZE = 25;
 
@@ -145,6 +146,21 @@ const effectiveCategorySql = sql<
 	string | null
 >`COALESCE(${transactions.categoryOverride}, ${transactions.category}, ${transactions.categoryAI})`;
 
+/**
+ * Effective reporting kind of a transaction's effective category — the SQL twin of
+ * `effectiveKind()` ($lib/constants/categories): own kind ?? parent's kind ?? 'expense'.
+ * The category is looked up by label within the row's account's workspace (labels are
+ * unique per workspace); a label with no category row, or no category, counts as expense.
+ */
+export const effectiveKindSql = sql<CategoryKind>`COALESCE((
+	SELECT COALESCE(c.kind, p.kind)
+	FROM "core"."categories" c
+	JOIN "core"."bank_accounts" ba ON ba.workspace_id = c.workspace_id
+	LEFT JOIN "core"."categories" p ON p.id = c.parent_id
+	WHERE ba.id = ${transactions.bankAccountId}
+	  AND c.name = ${effectiveCategorySql}
+), 'expense')`;
+
 /** EUR-normalised signed sum: use `amount` when already EUR, else the converted `amountEur`. */
 export const eurSumSql = sql<string>`SUM(CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN ${transactions.amount}::numeric ELSE ${transactions.amountEur}::numeric END)`;
 
@@ -187,6 +203,29 @@ export interface BreakdownTimeSum {
  * Raw sums only — parent rollup, income exclusion and sign flip happen in `$lib/insights.ts`
  * so the same rows feed both the donut and the cost-group detail list.
  */
+/**
+ * Net EUR moved into investments per account: −(signed sum) of posted, non-movement,
+ * non-opening rows whose effective kind is `investment` (purchases − sales, i.e. cost
+ * basis). Accounts with no such rows are absent from the map.
+ */
+export async function queryNetInvested(accountIds: string[]): Promise<Map<string, number>> {
+	if (accountIds.length === 0) return new Map();
+	const rows = await db
+		.select({ bankAccountId: transactions.bankAccountId, net: eurSumSql })
+		.from(transactions)
+		.where(
+			and(
+				inArray(transactions.bankAccountId, accountIds),
+				...excludeMovements,
+				eq(transactions.isOpeningBalance, false),
+				eq(transactions.status, 'posted'),
+				sql`${effectiveKindSql} = 'investment'`
+			)
+		)
+		.groupBy(transactions.bankAccountId);
+	return new Map(rows.map((r) => [r.bankAccountId, -parseFloat(r.net ?? '0')]));
+}
+
 export async function queryCategoryBreakdown(
 	accessibleIds: string[],
 	opts: InsightsWindow & { costGroup?: string } = {}
@@ -411,10 +450,13 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 	// Opening balance is only visible in the 'all' tab.
 	// For 'expenses' we must explicitly exclude it (it could have a negative amount).
 	// For 'transfers', 'review' and 'untagged' it is naturally excluded by those conditions.
+	// 'expenses' also drops income/investment-kind rows (e.g. a fund purchase is money moved
+	// into an asset, not spending).
 	const filterCondition =
 		filter === 'expenses'
 			? and(
 					sql`${transactions.amount}::numeric < 0`,
+					sql`${effectiveKindSql} = 'expense'`,
 					...excludeMovements,
 					eq(transactions.isOpeningBalance, false),
 					eq(transactions.status, 'posted')
@@ -490,7 +532,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				// Tab badge counts never include the opening balance row
 				all: sql<number>`COUNT(*) FILTER (WHERE NOT ${transactions.isOpeningBalance})::int`,
 				allWithOpening: sql<number>`COUNT(*)::int`,
-				expenses: sql<number>`COUNT(*) FILTER (WHERE ${transactions.amount}::numeric < 0 AND NOT ${transactions.isTransfer} AND ${transactions.conversionCounterpartId} IS NULL AND NOT ${transactions.isOpeningBalance} AND ${transactions.status} = 'posted')::int`,
+				// Same rule as the 'expenses' filter above (incl. the expense-kind check).
+				expenses: sql<number>`COUNT(*) FILTER (WHERE ${transactions.amount}::numeric < 0 AND ${effectiveKindSql} = 'expense' AND NOT ${transactions.isTransfer} AND ${transactions.conversionCounterpartId} IS NULL AND NOT ${transactions.isOpeningBalance} AND ${transactions.status} = 'posted')::int`,
 				transfers: sql<number>`COUNT(*) FILTER (WHERE ${transactions.isTransfer})::int`,
 				review: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'review')::int`,
 				untagged: sql<number>`COUNT(*) FILTER (WHERE ${untaggedCondition})::int`

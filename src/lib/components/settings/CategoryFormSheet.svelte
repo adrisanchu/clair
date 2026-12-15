@@ -6,6 +6,12 @@
 	import { Label } from '$lib/components/ui/label';
 	import ColorPicker from './ColorPicker.svelte';
 	import type { CategoryRow } from '$lib/types';
+	import {
+		CATEGORY_KINDS,
+		CATEGORY_KIND_LABELS,
+		DEFAULT_CATEGORY_KIND,
+		type CategoryKind
+	} from '$lib/constants/categories.js';
 
 	interface Props {
 		open?: boolean;
@@ -15,17 +21,24 @@
 		parentId?: string | null;
 		/** Set when editing an existing category */
 		category?: CategoryRow | null;
+		/** Effective kind of the parent, for a subcategory (create or edit) — powers "Same as parent". */
+		parentKind?: CategoryKind | null;
 	}
 
 	let {
 		open = $bindable(false),
 		mode = 'create',
 		parentId = null,
-		category = null
+		category = null,
+		parentKind = null
 	}: Props = $props();
+
+	// 'inherit' = null on the wire: a subcategory that counts like its parent.
+	type KindChoice = CategoryKind | 'inherit';
 
 	let name = $state('');
 	let color = $state('#6b7280');
+	let kind = $state<KindChoice>(DEFAULT_CATEGORY_KIND);
 	let submitting = $state(false);
 	let fieldError = $state<string | null>(null);
 
@@ -33,9 +46,28 @@
 		if (open) {
 			name = mode === 'edit' && category ? category.name : '';
 			color = mode === 'edit' && category ? category.color : '#6b7280';
+			kind =
+				mode === 'edit' && category
+					? (category.kind ?? 'inherit')
+					: isSubcategory
+						? 'inherit'
+						: DEFAULT_CATEGORY_KIND;
 			fieldError = null;
 		}
 	});
+
+	const isSubcategory = $derived(mode === 'edit' ? !!category?.parentId : !!parentId);
+	const kindOptions = $derived<{ value: KindChoice; label: string }[]>([
+		...(isSubcategory
+			? [
+					{
+						value: 'inherit' as const,
+						label: `Same as parent (${CATEGORY_KIND_LABELS[parentKind ?? DEFAULT_CATEGORY_KIND]})`
+					}
+				]
+			: []),
+		...CATEGORY_KINDS.map((k) => ({ value: k, label: CATEGORY_KIND_LABELS[k] }))
+	]);
 
 	const title = $derived(
 		mode === 'edit' ? 'Edit category' : parentId ? 'Add subcategory' : 'Add category'
@@ -58,10 +90,11 @@
 					? `/api/settings/categories/${category.id}`
 					: '/api/settings/categories';
 
+			const kindValue = kind === 'inherit' ? null : kind;
 			const body =
 				mode === 'edit'
-					? { name: trimmedName, color }
-					: { name: trimmedName, color, parentId: parentId ?? null };
+					? { name: trimmedName, color, kind: kindValue }
+					: { name: trimmedName, color, kind: kindValue, parentId: parentId ?? null };
 
 			const res = await fetch(url, {
 				method: mode === 'edit' ? 'PATCH' : 'POST',
@@ -89,8 +122,8 @@
 			<Sheet.Title>{title}</Sheet.Title>
 			<Sheet.Description>
 				{mode === 'edit'
-					? 'Update the name or color.'
-					: 'Choose a name and color for the category.'}
+					? 'Update the name, color or how it counts in reports.'
+					: 'Choose a name, a color and how it counts in reports.'}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -115,6 +148,32 @@
 					<ColorPicker bind:value={color} />
 					<span class="font-mono text-sm text-text-secondary">{color}</span>
 				</div>
+			</div>
+
+			<!-- Kind: how this category's transactions count in reports -->
+			<div class="grid gap-1.5">
+				<Label id="cat-kind-label">Counts as</Label>
+				<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="cat-kind-label">
+					{#each kindOptions as opt (opt.value)}
+						<button
+							type="button"
+							role="radio"
+							aria-checked={kind === opt.value}
+							disabled={submitting}
+							onclick={() => (kind = opt.value)}
+							class="rounded-md border px-2.5 py-1 text-sm transition-colors disabled:opacity-50
+							       {kind === opt.value
+								? 'border-primary-500 bg-primary-50 text-primary-600'
+								: 'border-border text-text-secondary hover:bg-surface-sunken'}"
+						>
+							{opt.label}
+						</button>
+					{/each}
+				</div>
+				<p class="text-xs text-text-tertiary">
+					Expenses count as spending. Income is never spending. Investments (buying or selling
+					funds and stocks) are neither spending nor income.
+				</p>
 			</div>
 
 			{#if fieldError}

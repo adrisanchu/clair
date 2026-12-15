@@ -13,6 +13,11 @@
 	import CategoryFormSheet from './CategoryFormSheet.svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { CategoryRow } from '$lib/types';
+	import {
+		CATEGORY_KIND_LABELS,
+		effectiveKind,
+		type CategoryKind
+	} from '$lib/constants/categories.js';
 
 	interface Props {
 		category: CategoryRow;
@@ -20,9 +25,18 @@
 		/** Indented display for subcategories */
 		isChild?: boolean;
 		childCount?: number;
+		/** Parent's kind, for a subcategory (resolves "same as parent"). */
+		parentKind?: CategoryKind | null;
 	}
 
-	let { category, isOwner, isChild = false, childCount = 0 }: Props = $props();
+	let { category, isOwner, isChild = false, childCount = 0, parentKind = null }: Props = $props();
+
+	// How this category counts in reports. Badged only when it's notable: a non-expense
+	// top-level, or a subcategory that overrides its parent (e.g. Investments › Returns = income).
+	const kind = $derived(effectiveKind(category, { kind: parentKind }));
+	const showKindBadge = $derived(
+		isChild ? category.kind !== null && kind !== effectiveKind({ kind: parentKind }) : kind !== 'expense'
+	);
 
 	// Keep clicks on the action buttons from being read as a drag-start by the
 	// surrounding svelte-dnd-action zone (the whole row is draggable).
@@ -106,6 +120,11 @@
 			/>
 		{:else}
 			<span class="truncate text-sm font-medium text-text-primary">{category.name}</span>
+			{#if showKindBadge}
+				<span class="ml-2 rounded-sm border border-border px-1.5 py-0.5 text-xs text-text-secondary">
+					{CATEGORY_KIND_LABELS[kind]}
+				</span>
+			{/if}
 			{#if !isChild && childCount > 0}
 				<span class="ml-2 rounded-sm bg-surface-sunken px-1.5 py-0.5 text-xs text-text-tertiary">
 					{childCount}
@@ -165,7 +184,7 @@
 						onclick={() => (editOpen = true)}
 					>
 						<Pencil size={13} class="text-text-tertiary" />
-						Edit color
+						Edit color &amp; kind
 					</DropdownMenu.Item>
 					<DropdownMenu.Separator class="-mx-1 my-1 h-px bg-border" />
 					<DropdownMenu.Item
@@ -181,12 +200,17 @@
 	</div>
 </div>
 
-<!-- Edit sheet (color only — name handled by inline rename) -->
-<CategoryFormSheet bind:open={editOpen} mode="edit" {category} />
+<!-- Edit sheet (color + kind; name is also editable here or via inline rename) -->
+<CategoryFormSheet bind:open={editOpen} mode="edit" {category} {parentKind} />
 
 <!-- Add subcategory sheet -->
 {#if !isChild}
-	<CategoryFormSheet bind:open={addSubOpen} mode="create" parentId={category.id} />
+	<CategoryFormSheet
+		bind:open={addSubOpen}
+		mode="create"
+		parentId={category.id}
+		parentKind={category.kind}
+	/>
 {/if}
 
 <AlertDialog.Root bind:open={deleteOpen}>

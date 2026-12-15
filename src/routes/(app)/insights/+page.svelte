@@ -11,7 +11,8 @@
 	import CostGroupBreakdownList from '$lib/components/insights/CostGroupBreakdownList.svelte';
 	import DimensionToggle from '$lib/components/insights/DimensionToggle.svelte';
 	import RangeSelector from '$lib/components/insights/RangeSelector.svelte';
-	import type { RangeKey } from '$lib/insights.js';
+	import Amount from '$lib/components/Amount.svelte';
+	import { INVESTMENT_SERIES, type RangeKey } from '$lib/insights.js';
 	import type { Granularity } from '$lib/server/db/queries.js';
 	import type { PageData } from './$types';
 
@@ -23,7 +24,9 @@
 	const selectedSet = $derived(new Set(data.selectedSeries));
 	const shownSeries = $derived(data.timeline.series.filter((s) => selectedSet.has(s.name)));
 
-	const hasData = $derived(data.donut.total > 0 || data.timeline.series.length > 0);
+	const hasData = $derived(
+		data.donut.total > 0 || data.timeline.series.length > 0 || data.investments !== null
+	);
 
 	// ── URL-param navigation ────────────────────────────────────────────────────
 	function navigate(params: Record<string, string | null>) {
@@ -126,6 +129,64 @@
 				</Card.Content>
 			</Card.Root>
 		</div>
+
+		<!-- Investments: money moved into assets (investment-kind categories) and its returns -->
+		{#if data.investments}
+			{@const inv = data.investments}
+			<div class="mb-8">
+				<Card.Root class="border-border bg-surface shadow-sm">
+					<Card.Header class="flex flex-row flex-wrap items-center gap-2 space-y-0 border-b">
+						<div class="grid flex-1 gap-1 text-start">
+							<Card.Title>Investments</Card.Title>
+							<Card.Description>
+								Money moved into investments (purchases − sales) and what it has returned, to date.
+							</Card.Description>
+						</div>
+					</Card.Header>
+					<Card.Content class="space-y-6 pt-6">
+						<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+							<div>
+								<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">
+									Net invested
+								</p>
+								<Amount
+									value={inv.totals.netInvested}
+									size="xl"
+									colorize={false}
+									showSign={false}
+								/>
+							</div>
+							<div>
+								<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">
+									Returns
+								</p>
+								<Amount value={inv.totals.returns} size="xl" />
+							</div>
+							<div>
+								<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">
+									Cash yield
+								</p>
+								<p class="font-mono text-2xl font-semibold text-text-primary tabular-nums">
+									{inv.totals.yieldPct === null ? '—' : `${inv.totals.yieldPct.toFixed(2)} %`}
+								</p>
+							</div>
+						</div>
+						{#if inv.buckets.length > 0}
+							<CategoryTimeSeriesChart
+								buckets={inv.buckets}
+								series={inv.series}
+								granularity={data.granularity}
+								rightSeries={[INVESTMENT_SERIES.returns]}
+							/>
+						{/if}
+						<p class="text-xs text-text-tertiary">
+							Based on cash movements only: market value isn't known, so gains on investments you
+							still hold don't show here.
+						</p>
+					</Card.Content>
+				</Card.Root>
+			</div>
+		{/if}
 
 		<!-- Cost-group detail -->
 		{#if data.costGroups.length > 0}

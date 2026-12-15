@@ -255,6 +255,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 };
 
 import { CATEGORY_PALETTE } from '$lib/constants/colors.js';
+import { DEFAULT_CATEGORY_KIND } from '$lib/constants/categories.js';
 
 function randomCategoryColor(): string {
 	return CATEGORY_PALETTE[Math.floor(Math.random() * CATEGORY_PALETTE.length)];
@@ -300,6 +301,7 @@ async function upsertNewCategories(
 				workspaceId,
 				name,
 				color: randomCategoryColor(),
+				kind: DEFAULT_CATEGORY_KIND, // top-level categories always carry a kind
 				sortOrder: startOrder + i
 			}))
 		)
