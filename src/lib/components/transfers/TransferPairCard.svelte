@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { format } from 'date-fns';
 	import { ArrowRight, ArrowLeftRight } from '@lucide/svelte';
 	import Amount from '$lib/components/Amount.svelte';
+	import LegDate from './LegDate.svelte';
 	import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 	import { cn } from '$lib/utils';
 	import type { TransferPair, TxLeg } from '$lib/server/db/queries';
@@ -48,12 +48,16 @@
 					{l.accountName}
 				</span>
 			{/if}
-			<span class="text-[11px] text-text-tertiary tabular-nums">
-				{format(l.accountingDate, 'd MMM yyyy')}
-			</span>
+			<span class="text-[11px] text-text-tertiary"><LegDate leg={l} /></span>
 		</div>
 
-		<p class="mt-2 truncate text-sm font-medium text-text-primary">{l.description}</p>
+		<!-- Never cut: the end of the text is often what tells two similar transfers apart. -->
+		<p class="mt-2 text-sm font-medium wrap-anywhere text-text-primary">{l.description}</p>
+		{#if l.notes}
+			<p class="mt-0.5 line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary" title={l.notes}>
+				{l.notes}
+			</p>
+		{/if}
 
 		<div class="mt-1">
 			<Amount value={l.amount} currency={l.currency} size="md" showSign />

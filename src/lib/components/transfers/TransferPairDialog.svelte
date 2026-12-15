@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { format } from 'date-fns';
 	import { Search, Link2, Unlink, CircleCheck, Info, ListPlus, ArrowLeft } from '@lucide/svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import Amount from '$lib/components/Amount.svelte';
+	import LegDate from './LegDate.svelte';
 	import TransferPairCard from './TransferPairCard.svelte';
 	import TransferPairPicker from './TransferPairPicker.svelte';
 	import type {
@@ -97,8 +97,7 @@
 			const q = search.trim().toLowerCase();
 			if (!q) return true;
 			return (
-				c.description.toLowerCase().includes(q) ||
-				(c.accountName ?? '').toLowerCase().includes(q)
+				c.description.toLowerCase().includes(q) || (c.accountName ?? '').toLowerCase().includes(q)
 			);
 		})
 	);
@@ -291,12 +290,27 @@
 						</p>
 						<div class="mt-1 flex items-center justify-between gap-3">
 							<div class="min-w-0">
-								<p class="truncate text-sm font-medium text-text-primary">{data.source.description}</p>
-								<p class="text-[11px] text-text-tertiary">
-									{data.source.accountName} · {format(data.source.accountingDate, 'd MMM yyyy')}
+								<p class="text-sm font-medium wrap-anywhere text-text-primary">
+									{data.source.description}
 								</p>
+								<p class="text-[11px] text-text-tertiary">
+									{data.source.accountName} · <LegDate leg={data.source} />
+								</p>
+								{#if data.source.notes}
+									<p
+										class="line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary"
+										title={data.source.notes}
+									>
+										{data.source.notes}
+									</p>
+								{/if}
 							</div>
-							<Amount value={data.source.amount} currency={data.source.currency} size="md" showSign />
+							<Amount
+								value={data.source.amount}
+								currency={data.source.currency}
+								size="md"
+								showSign
+							/>
 						</div>
 					</div>
 				{/if}
@@ -324,13 +338,21 @@
 								class="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface p-2.5 hover:bg-surface-raised"
 							>
 								<div class="min-w-0">
-									<p class="truncate text-sm font-medium text-text-primary">{c.description}</p>
+									<p class="text-sm font-medium wrap-anywhere text-text-primary">{c.description}</p>
 									<p class="text-[11px] text-text-tertiary">
-										{c.accountName} · {format(c.accountingDate, 'd MMM yyyy')}
+										{c.accountName} · <LegDate leg={c} />
 										{#if c.daysDiff > 0}
 											· <span class="text-amber-600">{c.daysDiff}d apart</span>
 										{/if}
 									</p>
+									{#if c.notes}
+										<p
+											class="line-clamp-2 text-[11px] wrap-anywhere text-text-tertiary"
+											title={c.notes}
+										>
+											{c.notes}
+										</p>
+									{/if}
 								</div>
 								<div class="flex shrink-0 items-center gap-2">
 									<div class="text-right">
@@ -349,7 +371,9 @@
 							</div>
 						{/each}
 						{#if filtered.length === 0}
-							<p class="py-4 text-center text-xs text-text-tertiary">No candidates match your search.</p>
+							<p class="py-4 text-center text-xs text-text-tertiary">
+								No candidates match your search.
+							</p>
 						{/if}
 					</div>
 				{/if}

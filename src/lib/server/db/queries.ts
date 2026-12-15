@@ -16,6 +16,7 @@ import {
 import { addDays, subDays } from 'date-fns';
 import { db } from './index.js';
 import { transactions, bankAccounts, currencyConversions, csvUploads } from './schema.js';
+import { movementDate } from '$lib/datetime.js';
 import { PRIMARY_CURRENCY, parseCurrencyFromDescription } from '$lib/currencies.js';
 import { TRANSFER_MATCH_WINDOW_DAYS } from '$lib/constants/transfers.js';
 import { scoreTransferCandidates } from '$lib/server/transfer-detector.js';
@@ -602,6 +603,8 @@ export interface TxLeg {
 	id: string;
 	description: string;
 	accountingDate: Date;
+	valueDate: Date | null;
+	notes: string | null;
 	amount: number;
 	currency: string;
 	amountEur: number | null;
@@ -660,6 +663,8 @@ interface RawLeg {
 	id: string;
 	description: string;
 	accountingDate: Date;
+	valueDate: Date | null;
+	notes: string | null;
 	amount: string;
 	currency: string;
 	amountEur: string | null;
@@ -677,6 +682,8 @@ function toLeg(r: RawLeg): TxLeg {
 		id: r.id,
 		description: r.description,
 		accountingDate: r.accountingDate as unknown as Date,
+		valueDate: r.valueDate,
+		notes: r.notes,
 		amount: parseFloat(r.amount),
 		currency: r.currency,
 		amountEur:
@@ -706,6 +713,8 @@ async function fetchAccessibleLegs(accessibleIds: string[]): Promise<RawLeg[]> {
 			id: transactions.id,
 			description: transactions.description,
 			accountingDate: transactions.accountingDate,
+			valueDate: transactions.valueDate,
+			notes: transactions.notes,
 			amount: transactions.amount,
 			currency: transactions.currency,
 			amountEur: transactions.amountEur,
@@ -789,7 +798,7 @@ export async function computeOrphans(accessibleIds: string[]): Promise<OrphanTra
 	}
 
 	// Most recent first.
-	orphans.sort((a, b) => b.tx.accountingDate.getTime() - a.tx.accountingDate.getTime());
+	orphans.sort((a, b) => movementDate(b.tx).getTime() - movementDate(a.tx).getTime());
 	return orphans;
 }
 
@@ -865,7 +874,7 @@ export async function queryTransferPairs(accessibleIds: string[]): Promise<Trans
 		});
 	}
 
-	settled.sort((a, b) => b.out.accountingDate.getTime() - a.out.accountingDate.getTime());
+	settled.sort((a, b) => movementDate(b.out).getTime() - movementDate(a.out).getTime());
 
 	// Annotate unmatched conversions with advice on what's missing (currency account or the
 	// specific statement) so the /transfers page can guide the user to reconcile them.
@@ -1000,7 +1009,12 @@ export async function queryTransferCandidates(
 
 		// Same-currency mirror amount → a transfer link.
 		if (c.currency === source.currency && Math.abs(cAmount) === Math.abs(srcAmount)) {
-			candidates.push({ ...toLeg(c), crossCurrency: false, impliedRate: null, daysDiff: days });
+			candidates.push({
+				...toLeg(c),
+				crossCurrency: false,
+				impliedRate: null,
+				daysDiff: days
+			});
 			continue;
 		}
 
@@ -1031,7 +1045,6 @@ export async function queryTransferCandidates(
 }
 
 export interface PairableItem extends TxLeg {
-	notes: string | null;
 	/** True when linking would create a cross-currency conversion (different currency class). */
 	crossCurrency: boolean;
 	/** Foreign-per-EUR rate the pair would imply, when exactly one leg is EUR. */
@@ -1067,6 +1080,8 @@ export async function queryPairableTransactions(
 			id: transactions.id,
 			description: transactions.description,
 			accountingDate: transactions.accountingDate,
+			valueDate: transactions.valueDate,
+			notes: transactions.notes,
 			amount: transactions.amount,
 			currency: transactions.currency,
 			amountEur: transactions.amountEur,
@@ -1111,13 +1126,14 @@ export async function queryPairableTransactions(
 			id: transactions.id,
 			description: transactions.description,
 			accountingDate: transactions.accountingDate,
+			valueDate: transactions.valueDate,
+			notes: transactions.notes,
 			amount: transactions.amount,
 			currency: transactions.currency,
 			amountEur: transactions.amountEur,
 			accountCurrency: bankAccounts.currency,
 			bankAccountId: transactions.bankAccountId,
-			accountName: bankAccounts.displayName,
-			notes: transactions.notes
+			accountName: bankAccounts.displayName
 		})
 		.from(transactions)
 		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -1133,10 +1149,9 @@ export async function queryPairableTransactions(
 			)
 		)
 		.orderBy(desc(transactions.accountingDate))
-		.limit(PAIRABLE_LIMIT)) as unknown as (RawLeg & { notes: string | null })[];
+		.limit(PAIRABLE_LIMIT)) as unknown as RawLeg[];
 
 	const srcAmount = parseFloat(source.amount);
-	const srcDate = source.accountingDate as unknown as Date;
 	const srcPrimary = source.accountCurrency === PRIMARY_CURRENCY;
 
 	const items: PairableItem[] = rows
@@ -1149,10 +1164,9 @@ export async function queryPairableTransactions(
 			const foreignAmt = srcPrimary ? Math.abs(cAmount) : Math.abs(srcAmount);
 			return {
 				...toLeg(r),
-				notes: r.notes,
 				crossCurrency,
 				impliedRate: crossCurrency && oneEur && eurAmt > 0 ? foreignAmt / eurAmt : null,
-				daysDiff: dayDiff(srcDate, r.accountingDate as unknown as Date)
+				daysDiff: dayDiff(source.accountingDate, r.accountingDate)
 			};
 		});
 
