@@ -15,11 +15,18 @@ import {
 } from 'drizzle-orm';
 import { addDays, subDays } from 'date-fns';
 import { db } from './index.js';
-import { transactions, bankAccounts, currencyConversions, csvUploads } from './schema.js';
+import {
+	transactions,
+	transactionSecurities,
+	bankAccounts,
+	currencyConversions,
+	csvUploads
+} from './schema.js';
 import { PRIMARY_CURRENCY, parseCurrencyFromDescription } from '$lib/currencies.js';
 import { TRANSFER_MATCH_WINDOW_DAYS } from '$lib/constants/transfers.js';
 import { scoreTransferCandidates } from '$lib/server/transfer-detector.js';
 import type { CategoryKind } from '$lib/constants/categories.js';
+import type { SecurityEvent } from '$lib/constants/securities.js';
 
 export const TX_PAGE_SIZE = 25;
 
@@ -293,12 +300,24 @@ export interface TxQueryParams {
 	uploadOutcome?: UploadOutcomeFilter;
 }
 
+/** The asset side of a broker transaction. On a dividend, `shares` is the quantity held. */
+export interface TxSecurity {
+	eventType: SecurityEvent;
+	isin: string | null;
+	name: string;
+	assetClass: string | null;
+	shares: number | null;
+	price: number | null; // execution price per share, not a market value
+}
+
 export interface TxRow {
 	id: string;
 	accountingDate: Date;
 	description: string;
-	amount: number; // net (gross − fee)
+	amount: number; // net (gross − fee − tax)
 	fee: number; // fee portion, non-negative, in `currency`
+	tax: number; // tax withheld, in `currency`; negative = refund
+	security: TxSecurity | null; // what a broker row bought, sold or paid out
 	currency: string;
 	amountEur: number | null;
 	exchangeRate: number | null;
@@ -498,6 +517,15 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				description: transactions.description,
 				amount: transactions.amount,
 				fee: transactions.fee,
+				tax: transactions.tax,
+				security: {
+					eventType: transactionSecurities.eventType,
+					isin: transactionSecurities.isin,
+					name: transactionSecurities.name,
+					assetClass: transactionSecurities.assetClass,
+					shares: transactionSecurities.shares,
+					price: transactionSecurities.price
+				},
 				currency: transactions.currency,
 				amountEur: transactions.amountEur,
 				exchangeRate: transactions.exchangeRate,
@@ -523,6 +551,7 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 			})
 			.from(transactions)
 			.leftJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
+			.leftJoin(transactionSecurities, eq(transactionSecurities.transactionId, transactions.id))
 			.where(fullWhere)
 			.orderBy(desc(transactions.accountingDate), desc(transactions.createdAt))
 			.limit(limit)
@@ -569,6 +598,12 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 			...r,
 			amount: parseFloat(r.amount as string),
 			fee: parseFloat(r.fee as string),
+			tax: parseFloat(r.tax as string),
+			security: r.security && {
+				...r.security,
+				shares: r.security.shares != null ? parseFloat(r.security.shares) : null,
+				price: r.security.price != null ? parseFloat(r.security.price) : null
+			},
 			amountEur:
 				r.currency === PRIMARY_CURRENCY
 					? parseFloat(r.amount as string)
