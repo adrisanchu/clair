@@ -220,6 +220,7 @@
 	);
 
 	const REASON_LABELS: Record<MatchReason, string> = {
+		iban: 'same IBAN',
 		same_name: 'same name',
 		names_account: 'mentions the account',
 		cash_withdrawal: 'cash withdrawal',

@@ -35,9 +35,10 @@ interface Row extends MatchLeg {
 const rows: Row[] = (
 	await sql`
 		SELECT t.id, t.bank_account_id, b.display_name, b.institution_name, b.account_type,
-		       b.bank_profile_id, t.accounting_date AT TIME ZONE 'UTC' AS accounting_date,
+		       b.bank_profile_id, b.iban_last4, t.accounting_date AT TIME ZONE 'UTC' AS accounting_date,
 		       t.amount, t.currency, t.description, t.notes, t.is_transfer,
-		       t.transfer_counterpart_id, COALESCE(u.uploaded_at, t.created_at)::text AS batch
+		       t.transfer_counterpart_id,
+		       to_jsonb(t)->>'counterparty_iban_last4' AS counterparty_iban_last4, COALESCE(u.uploaded_at, t.created_at)::text AS batch
 		FROM core.transactions t
 		JOIN core.bank_accounts b ON b.id = t.bank_account_id
 		LEFT JOIN core.csv_uploads u ON u.id = t.csv_upload_id
@@ -49,11 +50,14 @@ const rows: Row[] = (
 	accountName: r.display_name,
 	institutionName: r.institution_name,
 	accountType: r.account_type,
+	ibanLast4: r.iban_last4,
 	accountingDate: r.accounting_date,
 	amount: parseFloat(r.amount),
 	currency: r.currency,
 	description: r.description,
 	notes: r.notes,
+	// Absent until migration 0021 has run on the target database.
+	counterpartyIbanLast4: r.counterparty_iban_last4 ?? null,
 	isTransfer: r.is_transfer,
 	counterpartId: r.transfer_counterpart_id,
 	profile: r.bank_profile_id,
@@ -155,6 +159,8 @@ if (path) {
 		accountName: institutionName,
 		institutionName,
 		accountType: 'bank',
+		ibanLast4: null,
+		counterpartyIbanLast4: r.counterpartyIbanLast4 ?? null,
 		isTransfer: r.isTransferCandidate
 	}));
 	for (const leg of incoming) byId.set(leg.id, leg);

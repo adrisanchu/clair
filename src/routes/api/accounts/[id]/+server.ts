@@ -19,17 +19,22 @@ async function getOwnedAccount(accountId: string, userId: string) {
 const VALID_VISIBILITY = new Set(['private', 'stats_only', 'full']);
 
 // ─── PATCH /api/accounts/[id] ─────────────────────────────────────────────────
-// Update display name and/or visibility. Owner only.
+// Update display name, visibility and/or the last 4 IBAN digits. Owner only.
 
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
 
-	await getOwnedAccount(params.id, locals.user.id);
+	const account = await getOwnedAccount(params.id, locals.user.id);
 
 	const body = await request.json();
-	const { displayName, visibility } = body;
+	const { displayName, visibility, ibanLast4 } = body;
 
-	if (!displayName && !visibility) throw error(400, 'Nothing to update');
+	if (!displayName && !visibility && ibanLast4 === undefined) throw error(400, 'Nothing to update');
+	if (ibanLast4 !== undefined) {
+		if (account.accountType === 'cash') throw error(400, 'Cash accounts have no IBAN');
+		if (typeof ibanLast4 !== 'string' || !/^\d{4}$/.test(ibanLast4))
+			throw error(400, 'ibanLast4 must be exactly 4 digits');
+	}
 	if (displayName !== undefined && !displayName?.trim())
 		throw error(400, 'displayName cannot be empty');
 	if (visibility !== undefined && !VALID_VISIBILITY.has(visibility))
@@ -38,6 +43,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	const patch: Record<string, unknown> = {};
 	if (displayName) patch.displayName = displayName.trim();
 	if (visibility) patch.visibility = visibility;
+	if (ibanLast4 !== undefined) patch.ibanLast4 = ibanLast4;
 
 	const [updated] = await db
 		.update(bankAccounts)
@@ -46,7 +52,8 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		.returning({
 			id: bankAccounts.id,
 			displayName: bankAccounts.displayName,
-			visibility: bankAccounts.visibility
+			visibility: bankAccounts.visibility,
+			ibanLast4: bankAccounts.ibanLast4
 		});
 
 	return json(updated);

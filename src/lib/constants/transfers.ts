@@ -56,6 +56,8 @@ export const TRANSFER_AUTO_WINDOW_DAYS = 3;
  * already mirror each other.
  */
 export const TRANSFER_SCORE = {
+	/** The IBAN digits the bank gives for the other party are the other leg's account. */
+	iban: 5,
 	/** Both legs are flagged as transfers (by the bank's type column, the wording or the AI). */
 	bothFlagged: 0.5,
 	/** The same person's name appears on both legs. */

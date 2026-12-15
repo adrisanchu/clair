@@ -20,11 +20,15 @@ export interface MatchLeg {
 	accountName: string;
 	institutionName: string;
 	accountType: 'bank' | 'cash';
+	/** Last 4 IBAN digits of this leg's own account. */
+	ibanLast4: string | null;
 	accountingDate: Date;
 	amount: number;
 	currency: string;
 	description: string;
 	notes: string | null;
+	/** Last 4 IBAN digits of the other party, when the bank exports them. */
+	counterpartyIbanLast4: string | null;
 	isTransfer: boolean;
 }
 
@@ -37,6 +41,7 @@ export interface PastLink {
 }
 
 export type MatchReason =
+	| 'iban'
 	| 'same_name'
 	| 'names_account'
 	| 'cash_withdrawal'
@@ -168,6 +173,13 @@ function scorePair(
 	const reasons: MatchReason[] = [];
 	let score = TRANSFER_SCORE.perDay * bookingGap(out.accountingDate, inn.accountingDate);
 
+	// Positive evidence only: a mismatch can just mean the account was saved with other digits.
+	const ibanMatches = (a: MatchLeg, b: MatchLeg) =>
+		!!a.counterpartyIbanLast4 && a.counterpartyIbanLast4 === b.ibanLast4;
+	if (ibanMatches(out, inn) || ibanMatches(inn, out)) {
+		score += TRANSFER_SCORE.iban;
+		reasons.push('iban');
+	}
 	// Two shared words, so a common first name alone is not enough.
 	if ([...outText.words].filter((w) => inText.words.has(w)).length >= 2) {
 		score += TRANSFER_SCORE.sameName;

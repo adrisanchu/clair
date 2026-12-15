@@ -2,7 +2,18 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { format } from 'date-fns';
 	import { formatRelativeTime } from '$lib/datetime';
-	import { ArrowLeft, Upload, Plus, Trash2, Check, X, Lock, BarChart2, Eye, Wallet } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		Upload,
+		Plus,
+		Trash2,
+		Check,
+		X,
+		Lock,
+		BarChart2,
+		Eye,
+		Wallet
+	} from '@lucide/svelte';
 	import AccountBalance from '$lib/components/accounts/AccountBalance.svelte';
 	import BankLogo from '$lib/components/BankLogo.svelte';
 	import AddTransactionSheet from '$lib/components/transactions/AddTransactionSheet.svelte';
@@ -41,6 +52,43 @@
 		});
 		renaming = false;
 		renameSubmitting = false;
+		await invalidateAll();
+	}
+
+	// Last 4 IBAN digits: matched against the ones some banks export to link transfers.
+	let editingIban = $state(false);
+	let ibanValue = $state('');
+	let ibanSubmitting = $state(false);
+	let ibanError = $state<string | null>(null);
+
+	function editIban() {
+		ibanValue = data.account.ibanLast4 ?? '';
+		ibanError = null;
+		editingIban = true;
+	}
+
+	async function submitIban() {
+		const value = ibanValue.trim();
+		if (value === data.account.ibanLast4) {
+			editingIban = false;
+			return;
+		}
+		if (!/^\d{4}$/.test(value)) {
+			ibanError = 'Enter exactly 4 digits';
+			return;
+		}
+		ibanSubmitting = true;
+		const res = await fetch(`/api/accounts/${data.account.id}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ ibanLast4: value })
+		});
+		ibanSubmitting = false;
+		if (!res.ok) {
+			ibanError = 'Could not save';
+			return;
+		}
+		editingIban = false;
 		await invalidateAll();
 	}
 
@@ -175,14 +223,47 @@
 					{/if}
 				</div>
 			{/if}
-			<p class="mt-0.5 text-sm text-text-tertiary">
-				{#if isCash}
-					Cash · {data.account.currency}
-				{:else}
-					···{data.account.ibanLast4} · {data.account.currency} ·
-					{data.account.institutionName}
-				{/if}
-			</p>
+			{#if editingIban}
+				<div class="mt-1 flex items-center gap-2">
+					<Input
+						bind:value={ibanValue}
+						onkeydown={(e: KeyboardEvent) => {
+							if (e.key === 'Enter') submitIban();
+							if (e.key === 'Escape') editingIban = false;
+						}}
+						aria-label="Last 4 digits of the IBAN"
+						inputmode="numeric"
+						maxlength={4}
+						class="h-7 w-20 font-mono text-sm"
+						autofocus
+						disabled={ibanSubmitting}
+					/>
+					<Button size="icon-sm" variant="ghost" onclick={submitIban} disabled={ibanSubmitting}>
+						<Check size={14} />
+					</Button>
+					<Button size="icon-sm" variant="ghost" onclick={() => (editingIban = false)}>
+						<X size={14} />
+					</Button>
+					{#if ibanError}<span class="text-xs text-danger-600">{ibanError}</span>{/if}
+				</div>
+			{:else}
+				<p class="mt-0.5 text-sm text-text-tertiary">
+					{#if isCash}
+						Cash · {data.account.currency}
+					{:else if data.isOwner}
+						<button
+							onclick={editIban}
+							title="Edit the last 4 digits of the IBAN"
+							class="underline decoration-dotted underline-offset-2 transition-colors hover:text-primary-600"
+							>···{data.account.ibanLast4}</button
+						>
+						· {data.account.currency} · {data.account.institutionName}
+					{:else}
+						···{data.account.ibanLast4} · {data.account.currency} ·
+						{data.account.institutionName}
+					{/if}
+				</p>
+			{/if}
 		</div>
 	</div>
 
