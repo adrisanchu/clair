@@ -12,7 +12,7 @@
 	import DimensionToggle from '$lib/components/insights/DimensionToggle.svelte';
 	import RangeSelector from '$lib/components/insights/RangeSelector.svelte';
 	import Amount from '$lib/components/Amount.svelte';
-	import type { RangeKey } from '$lib/insights.js';
+	import { INVESTMENT_SERIES, type RangeKey } from '$lib/insights.js';
 	import type { Granularity } from '$lib/server/db/queries.js';
 	import type { PageData } from './$types';
 
@@ -149,7 +149,12 @@
 								<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">
 									Net invested
 								</p>
-								<Amount value={inv.totals.netInvested} size="xl" colorize={false} showSign={false} />
+								<Amount
+									value={inv.totals.netInvested}
+									size="xl"
+									colorize={false}
+									showSign={false}
+								/>
 							</div>
 							<div>
 								<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">
@@ -171,6 +176,7 @@
 								buckets={inv.buckets}
 								series={inv.series}
 								granularity={data.granularity}
+								rightSeries={[INVESTMENT_SERIES.returns]}
 							/>
 						{/if}
 						<p class="text-xs text-text-tertiary">

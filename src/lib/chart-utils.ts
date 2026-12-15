@@ -37,6 +37,98 @@ export function formatCompactEur(v: number): string {
 	return `${sign}${abs.toLocaleString('es-ES', { maximumFractionDigits: 0 })} €`;
 }
 
+/** Minimum horizontal room per x-axis label ("Sep 25" + a gap), in px. */
+export const BUCKET_TICK_MIN_WIDTH = 64;
+
+// Label strides that land on calendar boundaries: every 2nd month, quarters, halves, Januaries.
+const TICK_STRIDES: Record<Exclude<Granularity, 'week'>, number[]> = {
+	month: [1, 2, 3, 6, 12],
+	quarter: [1, 2, 4]
+};
+
+/**
+ * Month/quarter bucket dates to label on the x-axis so at most `maxTicks` fit. Uses the
+ * smallest calendar-aligned stride that fits (e.g. 28 months in 15 slots → every 2nd
+ * month, on even months), so labels never overlap and always read as round dates.
+ */
+export function thinBucketTicks(
+	dates: Date[],
+	granularity: Exclude<Granularity, 'week'>,
+	maxTicks: number
+): Date[] {
+	const strides = TICK_STRIDES[granularity];
+	const index = (d: Date) =>
+		granularity === 'month' ? d.getUTCMonth() : Math.floor(d.getUTCMonth() / 3);
+	for (const stride of strides) {
+		const picked = stride === 1 ? dates : dates.filter((d) => index(d) % stride === 0);
+		if (picked.length > 0 && picked.length <= Math.max(1, maxTicks)) return picked;
+	}
+	// Even yearly labels don't fit (very narrow or very long range): every nth January / Q1.
+	const yearly = dates.filter((d) => index(d) === 0);
+	if (yearly.length === 0) return dates.slice(0, 1);
+	const every = Math.ceil(yearly.length / Math.max(1, maxTicks));
+	return yearly.filter((_, i) => i % every === 0);
+}
+
+// ---------------------------------------------------------------------------
+// Dual y-axis: two value ranges sharing one set of grid lines
+// ---------------------------------------------------------------------------
+
+export interface AxisScale {
+	domain: [number, number];
+	ticks: number[];
+	step: number;
+}
+
+/** Smallest "round" step (1, 2, 2.5 or 5 × 10^k) that is ≥ `raw`. */
+function niceStepAtLeast(raw: number): number {
+	if (!(raw > 0)) return 1;
+	const pow = 10 ** Math.floor(Math.log10(raw));
+	for (const m of [1, 2, 2.5, 5]) if (m * pow >= raw * (1 - 1e-9)) return m * pow;
+	return 10 * pow;
+}
+
+/**
+ * Domains and ticks for a chart with a left and a right y-axis (e.g. net invested vs
+ * returns, whose sizes differ by orders of magnitude). Both axes include 0 and share the
+ * same number of intervals, so every right tick sits on a left grid line and the zero
+ * lines coincide. The left axis gets ~`targetTicks` round steps; the right axis gets the
+ * smallest round step that fits its values in those same intervals.
+ */
+export function dualAxisScales(
+	left: number[],
+	right: number[],
+	targetTicks = 5
+): { left: AxisScale; right: AxisScale } {
+	const lLo = Math.min(0, ...left);
+	const lHi = Math.max(0, ...left);
+	const rLo = Math.min(0, ...right);
+	const rHi = Math.max(0, ...right);
+
+	const lStep = niceStepAtLeast((lHi - lLo) / targetTicks);
+	let nNeg = Math.ceil(-lLo / lStep - 1e-9);
+	let nPos = Math.ceil(lHi / lStep - 1e-9);
+	// The right series may need a side of zero the left one doesn't use.
+	if (rLo < 0 && nNeg === 0) nNeg = 1;
+	if (rHi > 0 && nPos === 0) nPos = 1;
+	if (nNeg + nPos === 0) nPos = 1;
+
+	const rStep = niceStepAtLeast(Math.max(nPos ? rHi / nPos : 0, nNeg ? -rLo / nNeg : 0));
+
+	const axis = (step: number): AxisScale => ({
+		domain: [nNeg ? -nNeg * step : 0, nPos * step],
+		ticks: Array.from({ length: nNeg + nPos + 1 }, (_, i) => (i - nNeg) * step || 0),
+		step
+	});
+	return { left: axis(lStep), right: axis(rStep) };
+}
+
+/** EUR axis label; compact ("40K €") for whole-euro steps, up to 2 decimals otherwise (2,5 €). */
+export function formatAxisEur(v: number, step: number): string {
+	if (Number.isInteger(step) || step >= 1000) return formatCompactEur(v);
+	return `${v.toLocaleString('es-ES', { maximumFractionDigits: 2 })} €`;
+}
+
 const adders: Record<Granularity, (date: Date, amount: number) => Date> = {
 	week: addWeeks,
 	month: addMonths,
