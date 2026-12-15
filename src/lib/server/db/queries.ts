@@ -18,6 +18,7 @@ import { db } from './index.js';
 import { transactions, bankAccounts, currencyConversions, csvUploads } from './schema.js';
 import { PRIMARY_CURRENCY, parseCurrencyFromDescription } from '$lib/currencies.js';
 import { TRANSFER_MATCH_WINDOW_DAYS } from '$lib/constants/transfers.js';
+import { scoreTransferCandidates } from '$lib/server/transfer-detector.js';
 import type { CategoryKind } from '$lib/constants/categories.js';
 
 export const TX_PAGE_SIZE = 25;
@@ -1018,7 +1019,14 @@ export async function queryTransferCandidates(
 		}
 	}
 
-	candidates.sort((a, b) => a.daysDiff - b.daysDiff);
+	// Best evidence first (same rules as the automatic matcher), then closest date.
+	const scores = await scoreTransferCandidates(
+		accessibleIds,
+		source.id,
+		candidates.filter((c) => !c.crossCurrency).map((c) => c.id)
+	);
+	const scoreOf = (c: TransferCandidateItem) => scores.get(c.id) ?? 0;
+	candidates.sort((a, b) => scoreOf(b) - scoreOf(a) || a.daysDiff - b.daysDiff);
 	return { source: toLeg(source), mode, settled: null, candidates };
 }
 

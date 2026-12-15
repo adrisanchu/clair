@@ -22,6 +22,7 @@
 	import CategoryMappingSheet from '$lib/components/upload/CategoryMappingSheet.svelte';
 	import { PRIMARY_CURRENCY, CURRENCIES } from '$lib/currencies.js';
 	import type { CategoryRow } from '$lib/types';
+	import type { MatchReason } from '$lib/server/transfer-matcher';
 
 	export type AccountOption = {
 		id: string;
@@ -163,6 +164,7 @@
 		bankAccountId: string;
 		accountName: string;
 		daysDiff: number;
+		reasons: MatchReason[];
 	};
 
 	type TransferMatch = {
@@ -199,6 +201,39 @@
 	// Per-match state: sourceId → 'linked' | 'skipped' | selectedCandidateId | null (pending)
 	let transferDecisions = $state<Record<string, string | null>>({});
 	let transferLinking = $state<Record<string, boolean>>({});
+	// Counterparts the user has just linked — no longer on offer for other transactions.
+	let takenCandidates = $state<string[]>([]);
+
+	// Transfers worth a card: linked ones, and those with options still open.
+	const transferCards = $derived(
+		(importResult?.unresolvedTransfers ?? [])
+			.map((m) =>
+				transferDecisions[m.sourceId] === 'linked'
+					? m
+					: { ...m, candidates: m.candidates.filter((c) => !takenCandidates.includes(c.id)) }
+			)
+			.filter((m) => m.candidates.length > 0)
+	);
+	// The rest have no counterpart in the user's accounts: one line with the count is enough.
+	const unmatchedTransfers = $derived(
+		(importResult?.unresolvedTransfers ?? []).filter((m) => m.candidates.length === 0).length
+	);
+
+	const REASON_LABELS: Record<MatchReason, string> = {
+		same_name: 'same name',
+		names_account: 'mentions the account',
+		cash_withdrawal: 'cash withdrawal',
+		past_links: 'linked like this before',
+		both_flagged: 'both look like transfers'
+	};
+
+	/** Why a candidate is on offer, e.g. "1d apart · same name". */
+	function candidateHint(c: TransferCandidate): string {
+		return [
+			...(c.daysDiff > 0 ? [`${c.daysDiff}d apart`] : []),
+			...c.reasons.slice(0, 2).map((r) => REASON_LABELS[r])
+		].join(' · ');
+	}
 	// Per-conversion state: conversionId → 'rejected' | null (pending); + in-flight flag.
 	let conversionDecisions = $state<Record<string, 'rejected' | null>>({});
 	let conversionRejecting = $state<Record<string, boolean>>({});
@@ -237,6 +272,7 @@
 		categoryDecisions = {};
 		transferDecisions = {};
 		transferLinking = {};
+		takenCandidates = [];
 		conversionDecisions = {};
 		conversionRejecting = {};
 		deleteDecisions = {};
@@ -448,6 +484,7 @@
 				throw new Error(data.message ?? 'Could not link transfer');
 			}
 			transferDecisions[sourceId] = 'linked';
+			takenCandidates.push(candidateId);
 		} catch (e) {
 			err = e instanceof Error ? e.message : 'Could not link transfer';
 		} finally {
@@ -1181,9 +1218,9 @@
 				{/if}
 
 				<!-- Transfer linking section -->
-				{#if importResult.unresolvedTransfers?.length > 0}
+				{#if transferCards.length > 0 || unmatchedTransfers > 0}
 					<div class="mt-4 w-full space-y-2">
-						{#each importResult.unresolvedTransfers as match (match.sourceId)}
+						{#each transferCards as match (match.sourceId)}
 							{@const decision = transferDecisions[match.sourceId] ?? null}
 							{@const isLinking = transferLinking[match.sourceId] ?? false}
 
@@ -1221,25 +1258,8 @@
 										Skipped — link manually from the transactions page
 									</p>
 								</div>
-							{:else if match.candidates.length === 0}
-								<!-- No counterpart found -->
-								<div class="rounded-lg border border-border bg-surface-sunken p-3 text-left">
-									<div class="flex items-center justify-between gap-2">
-										<p class="truncate text-xs font-medium text-text-primary">
-											{match.sourceAccountName} · {match.sourceDescription}
-										</p>
-										<Amount value={match.sourceAmount} currency={PRIMARY_CURRENCY} size="sm" />
-									</div>
-									<div class="mt-1.5 flex items-center justify-between gap-2">
-										<p class="text-[11px] text-text-tertiary">No matching transfer found</p>
-										<button
-											class="text-[11px] text-text-tertiary underline underline-offset-2 hover:text-text-secondary"
-											onclick={() => (transferDecisions[match.sourceId] = 'skipped')}>Skip</button
-										>
-									</div>
-								</div>
 							{:else}
-								<!-- Multiple candidates — needs user choice -->
+								<!-- Open options — needs user choice -->
 								<div class="rounded-lg border border-border p-3 text-left">
 									<div class="mb-2 flex items-center gap-2">
 										<ArrowLeftRight size={13} class="text-text-tertiary" />
@@ -1274,9 +1294,9 @@
 													<p class="truncate text-xs text-text-primary">
 														{candidate.description}
 													</p>
-													{#if candidate.daysDiff > 0}
+													{#if candidateHint(candidate)}
 														<p class="text-[10px] text-text-tertiary">
-															{candidate.daysDiff}d apart
+															{candidateHint(candidate)}
 														</p>
 													{/if}
 												</div>
@@ -1293,6 +1313,13 @@
 								</div>
 							{/if}
 						{/each}
+						{#if unmatchedTransfers > 0}
+							<p class="text-center text-[11px] text-text-tertiary">
+								{unmatchedTransfers}
+								{unmatchedTransfers === 1 ? 'transfer has' : 'transfers have'} no match in your accounts.
+								You can link {unmatchedTransfers === 1 ? 'it' : 'them'} later on Transfers.
+							</p>
+						{/if}
 					</div>
 				{/if}
 			</div>

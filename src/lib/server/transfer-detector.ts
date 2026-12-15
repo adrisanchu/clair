@@ -1,11 +1,19 @@
-import { and, ne, eq, isNull, sql, inArray } from 'drizzle-orm';
+import { aliasedTable, and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { addDays, subDays } from 'date-fns';
 import { db } from './db/index.js';
 import { bankAccounts, transactions } from './db/schema.js';
+import {
+	matchTransfers,
+	scoreCandidates,
+	type MatchLeg,
+	type MatchReason,
+	type PastLink,
+	type ScoredPair
+} from './transfer-matcher.js';
+import { TRANSFER_AUTO_WINDOW_DAYS } from '$lib/constants/transfers.js';
 
-function toDateStr(d: unknown): string {
-	const date = d instanceof Date ? d : new Date(d as string);
-	return date.toISOString().split('T')[0];
+function toDateStr(d: Date): string {
+	return d.toISOString().split('T')[0];
 }
 
 export interface TransferCandidate {
@@ -16,6 +24,8 @@ export interface TransferCandidate {
 	bankAccountId: string;
 	accountName: string;
 	daysDiff: number;
+	/** Why this one is a likely counterpart, strongest evidence first. */
+	reasons: MatchReason[];
 }
 
 export interface TransferMatch {
@@ -25,21 +35,59 @@ export interface TransferMatch {
 	sourceDate: Date;
 	sourceAccountName: string;
 	candidateId: string | null; // null = no auto-link found
-	candidates: TransferCandidate[]; // populated for auto-linked (1 item) and unresolved (1+ items)
+	candidates: TransferCandidate[]; // the linked one, or the open options (best first; may be empty)
+}
+
+/** Columns that make up a MatchLeg. */
+const matchLegColumns = {
+	id: transactions.id,
+	bankAccountId: transactions.bankAccountId,
+	accountName: bankAccounts.displayName,
+	institutionName: bankAccounts.institutionName,
+	accountType: bankAccounts.accountType,
+	accountingDate: transactions.accountingDate,
+	amount: transactions.amount,
+	currency: transactions.currency,
+	description: transactions.description,
+	notes: transactions.notes,
+	isTransfer: transactions.isTransfer
+};
+
+function toMatchLeg(row: Omit<MatchLeg, 'amount'> & { amount: string }): MatchLeg {
+	return { ...row, amount: parseFloat(row.amount) };
+}
+
+/** Every settled transfer between the given accounts, as evidence for new matches. */
+async function loadPastLinks(accessibleAccountIds: string[]): Promise<PastLink[]> {
+	if (accessibleAccountIds.length === 0) return [];
+	const counterpart = aliasedTable(transactions, 'counterpart');
+	return db
+		.select({
+			outAccountId: transactions.bankAccountId,
+			outDescription: transactions.description,
+			inAccountId: counterpart.bankAccountId,
+			inDescription: counterpart.description
+		})
+		.from(transactions)
+		.innerJoin(counterpart, eq(transactions.transferCounterpartId, counterpart.id))
+		.where(
+			and(
+				inArray(transactions.bankAccountId, accessibleAccountIds),
+				inArray(counterpart.bankAccountId, accessibleAccountIds),
+				sql`${transactions.amount}::numeric < 0`
+			)
+		);
 }
 
 /**
- * For each newly inserted transaction flagged as a transfer candidate,
- * attempt to find its counterpart in other accessible accounts.
+ * Finds the other side of every transfer the given new transactions take part in, links the
+ * clear ones and returns the rest for the user to decide. The rules live in transfer-matcher.ts.
  *
- * Matching criteria:
- *   - Different bank account
- *   - Opposite sign, same absolute amount
- *   - Booking date within ±3 days
- *   - Not already linked
+ * The new rows don't have to be flagged as transfers themselves: a flagged row imported earlier
+ * also finds its counterpart when that arrives later.
  *
- * Auto-links when exactly 1 candidate found. Surfaces multiple candidates for
- * manual resolution via the UI.
+ * Returns one entry per linked pair, one per new transaction with open options, and one (with no
+ * candidates) per new flagged transfer that matches nothing.
  */
 export async function detectAndLinkTransfers(
 	newTransactionIds: string[],
@@ -48,93 +96,116 @@ export async function detectAndLinkTransfers(
 ): Promise<TransferMatch[]> {
 	if (newTransactionIds.length === 0 || accessibleAccountIds.length === 0) return [];
 
-	const sources = await db
+	const [range] = await db
 		.select({
-			id: transactions.id,
-			accountingDate: transactions.accountingDate,
-			amount: transactions.amount,
-			description: transactions.description,
-			bankAccountId: transactions.bankAccountId,
-			accountName: bankAccounts.displayName
+			from: sql<string>`MIN(${transactions.accountingDate})::date::text`,
+			to: sql<string>`MAX(${transactions.accountingDate})::date::text`
 		})
 		.from(transactions)
-		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
-		.where(
-			and(
-				inArray(transactions.id, newTransactionIds),
-				eq(transactions.isTransfer, true),
-				isNull(transactions.transferCounterpartId),
-				eq(transactions.isOpeningBalance, false)
-			)
-		);
+		.where(inArray(transactions.id, newTransactionIds));
+	if (!range?.from || !range.to) return [];
 
-	const results: TransferMatch[] = [];
+	const from = toDateStr(subDays(new Date(range.from), TRANSFER_AUTO_WINDOW_DAYS));
+	const to = toDateStr(addDays(new Date(range.to), TRANSFER_AUTO_WINDOW_DAYS));
 
-	for (const source of sources) {
-		const sourceDate = source.accountingDate as unknown as Date;
-		// Convert to ISO date string — passing a Date directly into a `sql` template
-		// causes the pg driver to serialise via .toString() which PostgreSQL cannot cast as ::date.
-		const sourceDateStr = (
-			sourceDate instanceof Date ? sourceDate : new Date(sourceDate as unknown as string)
-		)
-			.toISOString()
-			.split('T')[0];
-
-		const candidates = await db
-			.select({
-				id: transactions.id,
-				accountingDate: transactions.accountingDate,
-				amount: transactions.amount,
-				description: transactions.description,
-				bankAccountId: transactions.bankAccountId,
-				accountName: bankAccounts.displayName,
-				// date − date yields an integer day count directly (no EXTRACT needed).
-				daysDiff: sql<number>`ABS(${transactions.accountingDate}::date - ${sourceDateStr}::date)`
-			})
+	const [rows, pastLinks] = await Promise.all([
+		db
+			.select(matchLegColumns)
 			.from(transactions)
 			.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
 			.where(
 				and(
-					ne(transactions.bankAccountId, source.bankAccountId),
 					inArray(transactions.bankAccountId, accessibleAccountIds),
-					sql`ABS(${transactions.amount}::numeric) = ABS(${source.amount}::numeric)`,
-					sql`SIGN(${transactions.amount}::numeric) != SIGN(${source.amount}::numeric)`,
-					sql`${transactions.accountingDate}::date >= ${toDateStr(subDays(sourceDate, 3))}::date`,
-					sql`${transactions.accountingDate}::date <= ${toDateStr(addDays(sourceDate, 3))}::date`,
+					eq(transactions.status, 'posted'),
+					eq(transactions.isOpeningBalance, false),
 					isNull(transactions.transferCounterpartId),
-					eq(transactions.isOpeningBalance, false)
+					isNull(transactions.conversionCounterpartId),
+					sql`${transactions.accountingDate}::date BETWEEN ${from}::date AND ${to}::date`
 				)
-			)
-			.orderBy(sql`ABS(${transactions.accountingDate}::date - ${sourceDateStr}::date)`)
-			.limit(5);
+			),
+		loadPastLinks(accessibleAccountIds)
+	]);
 
-		const mappedCandidates = candidates.map((c) => ({
-			id: c.id,
-			accountingDate: c.accountingDate as unknown as Date,
-			amount: parseFloat(c.amount as unknown as string),
-			description: c.description,
-			bankAccountId: c.bankAccountId,
-			accountName: c.accountName,
-			daysDiff: c.daysDiff
-		}));
+	const legs = rows.map(toMatchLeg);
+	const byId = new Map(legs.map((l) => [l.id, l]));
+	const newIds = new Set(newTransactionIds);
+	const { links, suggestions } = matchTransfers(legs, newIds, pastLinks);
 
-		const baseMatch = {
-			sourceId: source.id,
+	const toMatch = (sourceId: string, pairs: ScoredPair[], linked: boolean): TransferMatch => {
+		const source = byId.get(sourceId)!;
+		const candidates = pairs.map((p) => {
+			const leg = byId.get(p.outId === sourceId ? p.inId : p.outId)!;
+			return {
+				id: leg.id,
+				accountingDate: leg.accountingDate,
+				amount: leg.amount,
+				description: leg.description,
+				bankAccountId: leg.bankAccountId,
+				accountName: leg.accountName,
+				daysDiff: p.daysDiff,
+				reasons: p.reasons
+			};
+		});
+		return {
+			sourceId,
 			sourceDescription: source.description,
-			sourceAmount: parseFloat(source.amount as unknown as string),
-			sourceDate: sourceDate,
-			sourceAccountName: source.accountName
+			sourceAmount: source.amount,
+			sourceDate: source.accountingDate,
+			sourceAccountName: source.accountName,
+			candidateId: linked ? candidates[0].id : null,
+			candidates
 		};
+	};
 
-		if (candidates.length === 1) {
-			await linkPair(source.id, candidates[0].id, linkedById);
-			results.push({ ...baseMatch, candidateId: candidates[0].id, candidates: mappedCandidates });
-		} else {
-			results.push({ ...baseMatch, candidateId: null, candidates: mappedCandidates });
-		}
+	const results: TransferMatch[] = [];
+	const handled = new Set<string>();
+
+	for (const pair of links) {
+		await linkPair(pair.outId, pair.inId, linkedById);
+		results.push(toMatch(newIds.has(pair.outId) ? pair.outId : pair.inId, [pair], true));
+		handled.add(pair.outId).add(pair.inId);
+	}
+	for (const [sourceId, pairs] of suggestions) {
+		results.push(toMatch(sourceId, pairs, false));
+		handled.add(sourceId);
+		for (const p of pairs) handled.add(p.outId).add(p.inId);
+	}
+	for (const leg of legs) {
+		if (newIds.has(leg.id) && leg.isTransfer && !handled.has(leg.id))
+			results.push(toMatch(leg.id, [], false));
 	}
 
 	return results;
+}
+
+/** Scores same-currency candidates for `sourceId`, to order the manual pairing dialog. */
+export async function scoreTransferCandidates(
+	accessibleAccountIds: string[],
+	sourceId: string,
+	candidateIds: string[]
+): Promise<Map<string, number>> {
+	if (candidateIds.length < 2) return new Map();
+	const [rows, pastLinks] = await Promise.all([
+		db
+			.select(matchLegColumns)
+			.from(transactions)
+			.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
+			.where(
+				and(
+					inArray(transactions.id, [sourceId, ...candidateIds]),
+					inArray(transactions.bankAccountId, accessibleAccountIds)
+				)
+			),
+		loadPastLinks(accessibleAccountIds)
+	]);
+	const legs = rows.map(toMatchLeg);
+	const source = legs.find((l) => l.id === sourceId);
+	if (!source) return new Map();
+	return scoreCandidates(
+		source,
+		legs.filter((l) => l.id !== sourceId),
+		pastLinks
+	);
 }
 
 export async function linkPair(idA: string, idB: string, linkedById: string): Promise<void> {
