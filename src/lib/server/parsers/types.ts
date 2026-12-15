@@ -1,3 +1,5 @@
+import type { SecurityEvent } from '$lib/constants/securities.js';
+
 // ─── Adaptive detection types ──────────────────────────────────────────────
 
 export type SemanticField =
@@ -62,11 +64,17 @@ export interface BankParserProfile {
 	localAmountColumn: string | null; // original-currency amount (cross-currency txns)
 	balanceColumn: string | null; // running balance (empty for PENDING rows)
 	feeColumn: string | null; // fee/commission column in the row's currency (e.g. Revolut 'Comisión')
+	// Tax withheld, signed like the export: a negative value lowers the net amount, a positive one
+	// is a refund. Only when `amountColumn` is gross of it.
+	taxColumn?: string;
 	statusColumn: string | null; // e.g. 'COMPLETADO'/'PENDIENTE'
 	typeColumn: string | null; // raw transaction type (e.g. Revolut 'Tipo')
 	transferTypes: string[]; // typeColumn values that flag a row as a transfer candidate
 	fxCandidateTypes: string[]; // typeColumn values that flag a row as a currency exchange candidate
 	fxCandidateDescriptionPattern?: RegExp; // fallback: description pattern that flags an FX leg when the type column doesn't
+	externalIdColumn?: string; // the bank's own unique id per row — the strongest dedup key
+	// Headers that would be auto-detected as a category/notes/city/id column but aren't one.
+	ignoredColumns?: string[];
 	additionalColumns: string[]; // extra CSV columns consumed by postNormalize hooks (e.g. 'Comisión')
 }
 
@@ -78,11 +86,22 @@ export interface ResolvedProfile extends BankParserProfile {
 	_isAdaptive: true;
 }
 
+/** The asset side of a broker row (see `transaction_securities`). */
+export interface SecurityDetails {
+	eventType: SecurityEvent;
+	isin: string | null;
+	name: string;
+	assetClass: string | null;
+	shares: number | null; // positive; on a dividend, the quantity held
+	price: number | null; // execution price per share
+}
+
 export interface NormalizedTransaction {
 	accountingDate: Date;
 	valueDate: Date | null; // null when transaction is pending
-	amount: number; // net signed effect on the balance (gross − fee)
+	amount: number; // net signed effect on the balance (gross − fee − tax)
 	fee: number; // fee/commission portion, non-negative, in `currency`; 0 when none
+	tax?: number; // tax withheld, in `currency`; negative = refund; absent = none
 	currency: string;
 	amountOriginal: number;
 	currencyOriginal: string;
@@ -97,6 +116,10 @@ export interface NormalizedTransaction {
 	city: string | null; // from CSV if user pre-filled a city column; null otherwise
 	notes: string | null; // from CSV if user pre-filled a notes column; null otherwise
 	internalId: string | null; // Clair transaction id echoed back by an exported+re-imported file; null otherwise
+	externalId?: string | null; // the bank's unique id, from profile.externalIdColumn
+	counterpartyName?: string | null; // other party of a transfer, when exported separately
+	counterpartyIbanLast4?: string | null; // never the full IBAN
+	security?: SecurityDetails | null;
 	sourceIndex: number; // 0-based position in original file (after skipRows); used for ordering
 }
 

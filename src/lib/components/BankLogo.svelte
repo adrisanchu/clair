@@ -13,7 +13,8 @@
 		caixabank_es: 'bg-violet-500 text-white',
 		bankinter_es: 'bg-orange-500 text-white',
 		bbva_es: 'bg-blue-600 text-white',
-		myinvestor_es: 'bg-emerald-500 text-white'
+		myinvestor_es: 'bg-emerald-500 text-white',
+		traderepublic: 'bg-neutral-700 text-white'
 	};
 
 	const FALLBACK_PALETTE = [

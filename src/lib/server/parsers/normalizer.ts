@@ -46,10 +46,12 @@ export function getUsedColumns(profile: BankParserProfile): string[] {
 		profile.localAmountColumn,
 		profile.balanceColumn,
 		profile.feeColumn,
+		profile.taxColumn,
 		profile.statusColumn,
 		profile.typeColumn,
+		profile.externalIdColumn,
 		...profile.additionalColumns
-	].filter((c): c is string => c !== null);
+	].filter((c): c is string => c != null);
 }
 
 // ─── Row normalizer ────────────────────────────────────────────────────────
@@ -82,7 +84,9 @@ export function normalizeRow(
 	// equals the toFixed(4)-rounded value written to the DB, so dedup's `amount::numeric =`
 	// check misses and a re-import of the same row is wrongly flagged as new.
 	const fee = profile.feeColumn ? Math.abs(parseAmount(raw[profile.feeColumn] ?? '', sep)) : 0;
-	const amount = roundAmount(grossAmount - fee);
+	// Tax is signed instead: a cost is exported as negative, a refund as positive.
+	const tax = profile.taxColumn ? 0 - parseAmount(raw[profile.taxColumn] ?? '', sep) : 0;
+	const amount = roundAmount(grossAmount - fee - tax);
 
 	const accountingDate = parseDateField(raw[profile.dateColumn], dateFormat);
 	if (!accountingDate) return null; // unparseable date → skip row
@@ -109,6 +113,7 @@ export function normalizeRow(
 		valueDate,
 		amount,
 		fee,
+		tax,
 		currency: profile.currencyColumn
 			? raw[profile.currencyColumn]?.trim() || PRIMARY_CURRENCY
 			: PRIMARY_CURRENCY,
@@ -127,9 +132,7 @@ export function normalizeRow(
 			ATM_WITHDRAWAL_PATTERN.test(raw[profile.descriptionColumn]?.trim() ?? ''),
 		isFxCandidate:
 			(rawType !== null && profile.fxCandidateTypes.includes(rawType)) ||
-			(profile.fxCandidateDescriptionPattern?.test(
-				raw[profile.descriptionColumn]?.trim() ?? ''
-			) ??
+			(profile.fxCandidateDescriptionPattern?.test(raw[profile.descriptionColumn]?.trim() ?? '') ??
 				false),
 		category: optionalColumns.categoryColumn
 			? raw[optionalColumns.categoryColumn]?.trim() || null
@@ -140,6 +143,7 @@ export function normalizeRow(
 		city: optionalColumns.cityColumn ? raw[optionalColumns.cityColumn]?.trim() || null : null,
 		notes: optionalColumns.notesColumn ? raw[optionalColumns.notesColumn]?.trim() || null : null,
 		internalId: optionalColumns.idColumn ? raw[optionalColumns.idColumn]?.trim() || null : null,
+		externalId: profile.externalIdColumn ? raw[profile.externalIdColumn]?.trim() || null : null,
 		sourceIndex: 0 // placeholder; always overwritten by the caller
 	};
 }

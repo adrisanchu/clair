@@ -19,6 +19,11 @@ import { revolut_eu, REVOLUT_EU_HEADER_FINGERPRINT } from './profiles/revolut_eu
 import { bankinter_es, BANKINTER_ES_HEADER_FINGERPRINT } from './profiles/bankinter_es.js';
 import { caixabank_es, CAIXABANK_ES_HEADER_FINGERPRINT } from './profiles/caixabank_es.js';
 import { myinvestor_es, MYINVESTOR_ES_HEADER_FINGERPRINT } from './profiles/myinvestor_es.js';
+import {
+	traderepublic,
+	normalizeTradeRepublic,
+	TRADEREPUBLIC_HEADER_FINGERPRINT
+} from './profiles/traderepublic.js';
 
 // ─── Profile registry ──────────────────────────────────────────────────────
 
@@ -26,7 +31,8 @@ const PROFILES: Record<string, BankParserProfile> = {
 	revolut_eu,
 	bankinter_es,
 	caixabank_es,
-	myinvestor_es
+	myinvestor_es,
+	traderepublic
 };
 
 export function getProfile(bankProfileId: string): BankParserProfile | null {
@@ -49,13 +55,15 @@ export function detectProfile(csvText: string): string | null {
 	// Each CSV profile: [fingerprint, delimiter, profileId]
 	const candidates: Array<[string, string, string]> = [
 		[REVOLUT_EU_HEADER_FINGERPRINT, ',', 'revolut_eu'],
-		[MYINVESTOR_ES_HEADER_FINGERPRINT, ';', 'myinvestor_es']
+		[MYINVESTOR_ES_HEADER_FINGERPRINT, ';', 'myinvestor_es'],
+		[TRADEREPUBLIC_HEADER_FINGERPRINT, ',', 'traderepublic']
 	];
 	for (const [fingerprint, delimiter, profileId] of candidates) {
 		// Fast path: exact match
 		if (firstLine === fingerprint) return profileId;
 		// Fuzzy: all required fingerprint columns present (handles extra columns)
-		const headers = firstLine.split(delimiter).map((h) => h.trim());
+		// Some banks quote every header (Trade Republic).
+		const headers = firstLine.split(delimiter).map((h) => h.trim().replace(/^"(.*)"$/, '$1'));
 		const required = fingerprint.split(delimiter).map((h) => h.trim());
 		if (required.every((col) => headers.includes(col))) return profileId;
 	}
@@ -131,7 +139,8 @@ const POST_NORMALIZE: Partial<
 		const masDatos = raw['Más datos']?.trim() ?? '';
 		const isNoise = /^fecha de operaci(?:o|ó)n/i.test(masDatos);
 		return { ...row, notes: isNoise || !masDatos ? row.notes : masDatos };
-	}
+	},
+	traderepublic: normalizeTradeRepublic
 };
 
 // ─── Parse ────────────────────────────────────────────────────────────────
@@ -158,7 +167,14 @@ const FIELD_LABELS: Record<'category' | 'city' | 'notes', string> = {
 	notes: 'Notes'
 };
 
-function buildOptionalColumns(headers: string[], overrides: ColumnOverrides): OptionalColumns {
+function buildOptionalColumns(
+	allHeaders: string[],
+	profile: BankParserProfile,
+	overrides: ColumnOverrides
+): OptionalColumns {
+	// Columns the profile has spoken for can't double as an enrichment or Clair-id column.
+	const reserved = [...(profile.ignoredColumns ?? []), profile.externalIdColumn];
+	const headers = allHeaders.filter((h) => !reserved.includes(h));
 	// The id and cost-group columns are authoritative (not user-chosen enrichment mappings):
 	// they only appear in a re-imported Clair export and map straight through, so they are
 	// always auto-detected from the headers even when explicit overrides are supplied.
@@ -232,7 +248,7 @@ function parseCSVStrict(
 	const postNorm = POST_NORMALIZE[profile.bankProfileId];
 
 	const csvHeaders = Object.keys(result.data[0] ?? {});
-	const optionalColumns = buildOptionalColumns(csvHeaders, columnOverrides);
+	const optionalColumns = buildOptionalColumns(csvHeaders, profile, columnOverrides);
 	const { columnMappings, unusedColumns } = buildColumnMeta(csvHeaders, profile, optionalColumns);
 
 	// Resolve the date format from the file itself: the profile's format is only a hint,
@@ -310,7 +326,7 @@ function parseXLSXStrict(
 	const postNorm = POST_NORMALIZE[profile.bankProfileId];
 
 	const xlsxHeaders = Object.keys(rowsData[0] ?? {});
-	const optionalColumns = buildOptionalColumns(xlsxHeaders, columnOverrides);
+	const optionalColumns = buildOptionalColumns(xlsxHeaders, profile, columnOverrides);
 	const { columnMappings, unusedColumns } = buildColumnMeta(xlsxHeaders, profile, optionalColumns);
 
 	// Resolve the date format from the file itself: the profile's format is only a hint,
