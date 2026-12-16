@@ -12,7 +12,11 @@
 	import AiMark from '$lib/components/ai/AiMark.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { autoTagRun } from '$lib/ai/auto-tag-run.svelte';
-	import { AUTO_TAG_MAX_SEGMENTS, AUTO_TAG_RESULT_TOAST_MS, TAG_BATCH_SIZE } from '$lib/constants/ai';
+	import {
+		AUTO_TAG_MAX_SEGMENTS,
+		AUTO_TAG_RESULT_TOAST_MS,
+		TAG_BATCH_SIZE
+	} from '$lib/constants/ai';
 	import { cn } from '$lib/utils';
 
 	interface Props {
@@ -113,7 +117,7 @@
 				<Button
 					size="sm"
 					onclick={() => run.start({ total: offerCount, includeAttempted: false })}
-					class="gap-1.5 rounded-full bg-primary-500 text-white hover:bg-primary-600"
+					class="gap-1.5 rounded-full bg-primary-500 text-white hover:bg-primary-solid-hover"
 				>
 					<AiMark size={10} class="text-white" />
 					Auto-tag

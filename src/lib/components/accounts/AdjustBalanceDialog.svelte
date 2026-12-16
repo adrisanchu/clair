@@ -85,7 +85,7 @@
 			<button
 				type="button"
 				class="flex-1 rounded-md px-3 py-1.5 {mode === 'current'
-					? 'bg-surface-raised font-semibold text-text-primary shadow-sm'
+					? 'bg-surface-selected font-semibold text-text-primary shadow-sm'
 					: 'text-text-secondary'}"
 				onclick={() => setMode('current')}
 			>
@@ -94,7 +94,7 @@
 			<button
 				type="button"
 				class="flex-1 rounded-md px-3 py-1.5 {mode === 'opening'
-					? 'bg-surface-raised font-semibold text-text-primary shadow-sm'
+					? 'bg-surface-selected font-semibold text-text-primary shadow-sm'
 					: 'text-text-secondary'}"
 				onclick={() => setMode('opening')}
 			>

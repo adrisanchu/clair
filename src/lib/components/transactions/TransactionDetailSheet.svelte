@@ -503,7 +503,7 @@
 			<AlertDialog.Action
 				onclick={() => del()}
 				disabled={deleting}
-				class="bg-danger-600 text-white hover:bg-danger-700"
+				class="bg-danger-solid text-white hover:bg-danger-solid-hover"
 			>
 				{deleting ? 'Deleting…' : 'Delete'}
 			</AlertDialog.Action>

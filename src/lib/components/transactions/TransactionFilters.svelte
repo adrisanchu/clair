@@ -174,7 +174,9 @@
 			>
 				Reset
 			</Button>
-			<Button size="sm" onclick={apply} class="bg-primary-500 hover:bg-primary-600">Apply</Button>
+			<Button size="sm" onclick={apply} class="bg-primary-500 hover:bg-primary-solid-hover"
+				>Apply</Button
+			>
 		</div>
 	</Popover.Content>
 </Popover.Root>
