@@ -52,7 +52,7 @@
 	<div
 		class={cn(
 			'orphan-card rounded-xl border p-4',
-			variant === 'attention' ? 'border-amber-200 bg-amber-50/50' : 'border-border bg-surface'
+			variant === 'attention' ? 'border-warning-200 bg-warning-50/50' : 'border-border bg-surface'
 		)}
 	>
 		<!-- Meta: account chip + date (top) -->
@@ -73,7 +73,7 @@
 				class={cn(
 					'shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium',
 					variant === 'attention'
-						? 'border-amber-300 bg-white text-amber-800 hover:bg-amber-50'
+						? 'border-warning-300 bg-surface text-warning-800 hover:bg-warning-50'
 						: 'border-border bg-surface text-text-secondary hover:bg-surface-sunken'
 				)}
 			>
@@ -96,7 +96,7 @@
 				</p>
 			{/if}
 			{#if variant === 'attention'}
-				<p class="mt-0.5 text-[11px] text-amber-700">
+				<p class="mt-0.5 text-[11px] text-warning-700">
 					{orphan.candidateCount}
 					possible {orphan.candidateCount === 1 ? 'match' : 'matches'} in another account
 				</p>
@@ -132,7 +132,7 @@
 							buttonVariants({ size: 'sm' }),
 							'gap-1.5 rounded-full',
 							activeFilter === tab.key
-								? 'border-transparent bg-primary-500 text-white hover:bg-primary-600'
+								? 'border-transparent bg-primary-500 text-white hover:bg-primary-solid-hover'
 								: 'border-border bg-transparent text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
 						)}
 					>
@@ -143,7 +143,7 @@
 									'flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold',
 									activeFilter === 'attention'
 										? 'bg-white/25 text-white'
-										: 'bg-amber-500 text-white'
+										: 'bg-warning-500 text-white'
 								)}
 							>
 								{tab.count}
@@ -175,7 +175,7 @@
 				{#if showAttention && needsAttention.length > 0}
 					<section>
 						<div class="mb-3 flex items-center gap-2">
-							<AlertTriangle size={15} class="text-amber-500" />
+							<AlertTriangle size={15} class="text-warning-500" />
 							<h2 class="text-sm font-semibold text-text-primary">Needs attention</h2>
 							<span class="text-xs text-text-tertiary">({needsAttention.length})</span>
 						</div>

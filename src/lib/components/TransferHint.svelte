@@ -43,7 +43,7 @@
 		[
 			'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border text-[9px] font-semibold leading-none outline-none transition-colors',
 			status === 'candidate'
-				? 'border-amber-300 text-amber-600 hover:bg-amber-50'
+				? 'border-warning-300 text-warning-600 hover:bg-warning-50'
 				: kind === 'conversion'
 					? 'border-primary-200 text-primary-600 hover:bg-primary-50'
 					: 'border-border text-text-tertiary hover:text-text-secondary hover:bg-surface-sunken'
