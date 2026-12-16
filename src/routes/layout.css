@@ -41,38 +41,79 @@
 	--sidebar-ring: oklch(0.656 0.241 354);
 }
 
+/*
+ * Dark mode redefines the same token names, so components need no `dark:` variants.
+ * - Elevation: page (surface-raised) < card (surface) < popover < sunken (hover lifts).
+ * - Ramps: 50–300 become deep tints, 600+ become lighter text, 500 stays. Fills that carry
+ *   white text must use `*-500` or a `*-solid` token, never 600/700 (those turn pale here).
+ * Contrast and coverage are checked by tests/theme_contrast/run.ts.
+ */
 .dark {
-	--background: oklch(0.145 0 0);
-	--foreground: oklch(0.985 0 0);
-	--card: oklch(0.205 0 0);
-	--card-foreground: oklch(0.985 0 0);
-	--popover: oklch(0.205 0 0);
-	--popover-foreground: oklch(0.985 0 0);
-	--primary: oklch(0.922 0 0);
-	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.269 0 0);
-	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.269 0 0);
-	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.269 0 0);
-	--accent-foreground: oklch(0.985 0 0);
-	--destructive: oklch(0.704 0.191 22.216);
-	--border: oklch(1 0 0 / 10%);
-	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.556 0 0);
-	--chart-1: oklch(0.809 0.105 251.813);
-	--chart-2: oklch(0.623 0.214 259.815);
-	--chart-3: oklch(0.546 0.245 262.881);
-	--chart-4: oklch(0.488 0.243 264.376);
-	--chart-5: oklch(0.424 0.199 265.638);
-	--sidebar: oklch(0.205 0 0);
-	--sidebar-foreground: oklch(0.985 0 0);
-	--sidebar-primary: oklch(0.488 0.243 264.376);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.269 0 0);
-	--sidebar-accent-foreground: oklch(0.985 0 0);
-	--sidebar-border: oklch(1 0 0 / 10%);
-	--sidebar-ring: oklch(0.556 0 0);
+	--background: #16191f;
+	--foreground: #f3f4f6;
+	--card: #16191f;
+	--card-foreground: #f3f4f6;
+	--popover: #1c2027;
+	--popover-foreground: #f3f4f6;
+	--primary: oklch(0.656 0.241 354);
+	--primary-foreground: oklch(1 0 0);
+	--secondary: #23272f;
+	--secondary-foreground: #f3f4f6;
+	--muted: #23272f;
+	--muted-foreground: #a9b0bd;
+	--accent: #23272f;
+	--accent-foreground: #f3f4f6;
+	--destructive: #fb7185;
+	--border: #2a2f38;
+	--input: #414855;
+	--ring: oklch(0.656 0.241 354);
+	--sidebar: #16191f;
+	--sidebar-foreground: #f3f4f6;
+	--sidebar-primary: oklch(0.656 0.241 354);
+	--sidebar-primary-foreground: oklch(1 0 0);
+	--sidebar-accent: #23272f;
+	--sidebar-accent-foreground: #f3f4f6;
+	--sidebar-border: #2a2f38;
+	--sidebar-ring: oklch(0.656 0.241 354);
+
+	--color-primary-50: #2e1423;
+	--color-primary-100: #431a32;
+	--color-primary-200: #5c2344;
+	--color-primary-300: #86305f;
+	--color-primary-400: #be3a7f;
+	--color-primary-600: #f472b6;
+	--color-primary-700: #f9a8d4;
+	--color-primary-800: #fbcfe8;
+	--color-primary-900: #fce7f3;
+
+	--color-success-50: #0c2a21;
+	--color-success-100: #103a2d;
+	--color-success-200: #16513e;
+	--color-success-600: #34d399;
+	--color-success-700: #6ee7b7;
+
+	--color-danger-50: #34141c;
+	--color-danger-200: #64202f;
+	--color-danger-600: #fb7185;
+	--color-danger-700: #fda4af;
+
+	--color-warning-50: #2e220c;
+	--color-warning-100: #42300d;
+	--color-warning-200: #5a4212;
+	--color-warning-300: #7d5b17;
+	--color-warning-600: #fbbf24;
+	--color-warning-700: #fcd34d;
+	--color-warning-800: #fde68a;
+	--color-warning-900: #fef3c7;
+
+	--color-surface: #16191f;
+	--color-surface-raised: #0e1015;
+	--color-surface-sunken: #23272f;
+	--color-surface-selected: #343a45;
+	--color-border-strong: #414855;
+	--color-text-primary: #f3f4f6;
+	--color-text-secondary: #a9b0bd;
+	--color-text-tertiary: #8b93a1;
 }
 
 @theme {
@@ -87,10 +128,12 @@
 	--color-primary-700: #be185d;
 	--color-primary-800: #9d174d;
 	--color-primary-900: #831843;
+	--color-primary-solid-hover: #db2777; /* hover of a primary-500 fill under white text */
 
 	/* Success — positive amounts */
 	--color-success-50: #ecfdf5;
 	--color-success-100: #d1fae5;
+	--color-success-200: #a7f3d0;
 	--color-success-500: #10b981;
 	--color-success-600: #059669;
 	--color-success-700: #047857;
@@ -98,22 +141,30 @@
 	/* Danger — negative amounts */
 	--color-danger-50: #fff1f2;
 	--color-danger-200: #fecdd3;
+	--color-danger-400: #fb7185;
 	--color-danger-500: #f43f5e;
 	--color-danger-600: #e11d48;
 	--color-danger-700: #be123c;
+	--color-danger-solid: #e11d48; /* destructive fill under white text */
+	--color-danger-solid-hover: #be123c;
 
 	/* Warning — caution / attention */
 	--color-warning-50: #fffbeb;
 	--color-warning-100: #fef3c7;
 	--color-warning-200: #fde68a;
+	--color-warning-300: #fcd34d;
+	--color-warning-400: #fbbf24;
 	--color-warning-500: #f59e0b;
 	--color-warning-600: #d97706;
 	--color-warning-700: #b45309;
+	--color-warning-800: #92400e;
+	--color-warning-900: #78350f;
 
 	/* Surfaces & borders */
 	--color-surface: #ffffff;
 	--color-surface-raised: #f9fafb;
 	--color-surface-sunken: #f3f4f6;
+	--color-surface-selected: #ffffff; /* selected pill on a sunken track */
 	--color-border: #e5e7eb;
 	--color-border-strong: #d1d5db;
 	--color-text-primary: #111827;
