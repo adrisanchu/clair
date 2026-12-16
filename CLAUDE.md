@@ -156,6 +156,7 @@ cookies across localhost ports — without it, logging into one would log you ou
 
 > ⚠️ **Never write to the preview DB directly.** Test against `clair_db_test`; when you need
 > real-world data, use an isolated sandbox (below). `npm run db:migrate` targets preview (`.env`).
+> Back it up before migrating: see "Back up and restore dev" in `README.md`.
 
 #### Test — rebuild from scratch any time
 
@@ -260,11 +261,12 @@ src/routes/
 
 ## Bank Profile IDs
 
-Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es`
+Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es` · `traderepublic`
 
 **Implemented parsers** (`src/lib/server/parsers/profiles/`): `revolut_eu` (CSV), `bankinter_es` (XLSX),
 `caixabank_es` (legacy binary `.xls`, read by SheetJS through the XLSX path), `myinvestor_es`
-(`;`-delimited CSV, Spanish amounts pinned via `decimalSeparator`). `bbva_es` is not yet built.
+(`;`-delimited CSV, Spanish amounts pinned via `decimalSeparator`), `traderepublic` (quoted CSV, gross
+amounts with separate fee and tax, securities). `bbva_es` is not yet built.
 
 ## Build Phases
 
@@ -275,7 +277,7 @@ Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `m
 | ----- | ---------------------------------------------------------- | ------------ |
 | 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Complete** |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
-| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es` parsers exist (no BBVA) |
+| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es`, `traderepublic` parsers exist (no BBVA) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |
@@ -320,7 +322,8 @@ the links and returns the open options.
 - **Eligible:** different accounts, same currency, mirrored amount, ≤ 3 days apart, posted, no
   Bizum. **Either** leg may carry `isTransfer`, and either may be the new one: banks often label
   only their own side, and the AI flags rows *after* detection has run.
-- **Evidence** (`TRANSFER_SCORE` in `$lib/constants/transfers.ts`): shared person name, one leg
+- **Evidence** (`TRANSFER_SCORE` in `$lib/constants/transfers.ts`): the other party's IBAN digits
+  matching the account's `iban_last4` (a mismatch counts for nothing), shared person name, one leg
   naming the other's bank, past links for the same description, ATM + cash account, both flagged,
   days apart (by `movementDate()` in `$lib/datetime.ts`: the earlier of booking and value date, since
   Bankinter books weekend and late-night payments days later). A pair is linked only when it scores enough AND clearly beats every competing pair.
@@ -329,6 +332,17 @@ the links and returns the open options.
   past import against the stored links; `-- --file=<export>` also tries a new file).
 - The AI never sets `isTransfer` on person-to-person payments (`PERSON_TO_PERSON_PATTERN`): they are
   real spending, and transfers are excluded from reports.
+
+### Securities and tax
+
+A broker row has a cash side (`transactions`) and an asset side (`transaction_securities`, 1:1,
+cascade delete): event type, ISIN, name, asset class, shares, execution price. Filled by
+`traderepublic`; other brokers' exports don't carry it.
+
+- Net `amount` = gross − `fee` − `tax`. `tax` is signed (negative = refund), `fee` is not.
+- A position is buys − sells. **Never add up dividend rows**: their `shares` is the quantity held.
+- There is no market price anywhere, so no portfolio value or unrealised gain can be shown.
+- The AI never sets `isTransfer` on a row with a security.
 
 ### AI availability check
 

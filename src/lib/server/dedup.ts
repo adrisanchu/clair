@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
 import { transactions } from './db/schema.js';
 import type { NormalizedTransaction, DedupResult, EnrichmentDelta } from './parsers/types.js';
@@ -21,6 +21,8 @@ interface Candidate extends ExistingRow {
 	dayKey: string;
 	amount: number;
 	description: string;
+	/** The bank's own unique id, when its export has one. */
+	externalId: string | null;
 }
 
 /**
@@ -83,6 +85,8 @@ function resolveExactMatch(existing: ExistingRow, row: NormalizedTransaction): D
  * Phases run over the WHOLE file, strongest evidence first, so a weak match never steals a
  * row that an exact match needs:
  *   0. internalId — an id echoed back by a Clair export (authoritative).
+ *   0b. externalId — the bank's own id for the row. Two rows with DIFFERENT external ids are
+ *      different transactions, so no later phase may match them however alike they look.
  *   1. same instant (to the second) + amount + description.
  *   2. same calendar day + amount + description (a date-only export has no time).
  *   3. amount only, same instant else same day, among rows still unclaimed:
@@ -109,6 +113,7 @@ export async function classifyBatch(
 		if (d < minDay) minDay = d;
 		if (d > maxDay) maxDay = d;
 	}
+	const externalIds = [...new Set(rows.map((r) => r.externalId).filter((x): x is string => !!x))];
 	const internalIds = [...new Set(rows.map((r) => r.internalId).filter((x): x is string => !!x))];
 
 	const loaded = await db
@@ -123,6 +128,7 @@ export async function classifyBatch(
 			city: transactions.city,
 			amount: transactions.amount,
 			description: transactions.description,
+			externalId: transactions.externalId,
 			instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 		})
 		.from(transactions)
@@ -145,12 +151,14 @@ export async function classifyBatch(
 		city: r.city,
 		amount: round4(Number(r.amount)),
 		description: r.description,
+		externalId: r.externalId,
 		instantKey: r.instantKey,
 		dayKey: r.instantKey.slice(0, 10)
 	}));
 
 	const byId = new Map<string, Candidate>();
-	if (internalIds.length > 0) {
+	const byExternalId = new Map<string, Candidate>();
+	if (internalIds.length > 0 || externalIds.length > 0) {
 		const idHits = await db
 			.select({
 				id: transactions.id,
@@ -163,18 +171,24 @@ export async function classifyBatch(
 				city: transactions.city,
 				amount: transactions.amount,
 				description: transactions.description,
+				externalId: transactions.externalId,
 				instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 			})
 			.from(transactions)
 			.where(
-				and(eq(transactions.bankAccountId, bankAccountId), inArray(transactions.id, internalIds))
+				and(
+					eq(transactions.bankAccountId, bankAccountId),
+					or(inArray(transactions.id, internalIds), inArray(transactions.externalId, externalIds))
+				)
 			);
 		for (const r of idHits) {
-			byId.set(r.id, {
+			const hit: Candidate = {
 				...r,
 				amount: round4(Number(r.amount)),
 				dayKey: r.instantKey.slice(0, 10)
-			});
+			};
+			byId.set(hit.id, hit);
+			if (hit.externalId) byExternalId.set(hit.externalId, hit);
 		}
 	}
 
@@ -191,6 +205,22 @@ export async function classifyBatch(
 		results[i] = resolveExactMatch(c, row);
 	});
 
+	// ── Phase 0b: externalId
+	const seenExternalIds = new Set<string>();
+	rows.forEach((row, i) => {
+		if (results[i] || !row.externalId) return;
+		const c = byExternalId.get(row.externalId);
+		if (c && free(c)) {
+			claim(c);
+			results[i] = resolveExactMatch(c, row);
+		} else if (c || seenExternalIds.has(row.externalId)) {
+			results[i] = { action: 'skip' }; // the file lists the same bank row twice
+		}
+		seenExternalIds.add(row.externalId);
+	});
+	const maybeSame = (c: Candidate, row: NormalizedTransaction) =>
+		!c.externalId || !row.externalId || c.externalId === row.externalId;
+
 	// Helpers for the exact-key phases
 	const rowAmount = (r: NormalizedTransaction) => round4(r.amount);
 	const rowInstant = (r: NormalizedTransaction) => instantKeyOf(r.accountingDate);
@@ -205,6 +235,7 @@ export async function classifyBatch(
 			const hit = pool.find(
 				(c) =>
 					free(c) &&
+					maybeSame(c, row) &&
 					(phase === 'instant' ? c.instantKey === key : c.dayKey === key) &&
 					c.amount === amt &&
 					c.description === row.description
@@ -220,12 +251,14 @@ export async function classifyBatch(
 		if (results[i]) return;
 		const amt = rowAmount(row);
 		const sameInstant = pool.filter(
-			(c) => free(c) && c.instantKey === rowInstant(row) && c.amount === amt
+			(c) => free(c) && maybeSame(c, row) && c.instantKey === rowInstant(row) && c.amount === amt
 		);
 		const candidates =
 			sameInstant.length > 0
 				? sameInstant
-				: pool.filter((c) => free(c) && c.dayKey === rowDay(row) && c.amount === amt);
+				: pool.filter(
+						(c) => free(c) && maybeSame(c, row) && c.dayKey === rowDay(row) && c.amount === amt
+					);
 
 		if (candidates.length === 1) {
 			const c = candidates[0];
@@ -271,6 +304,7 @@ export async function applyStatusUpdate(
 			status: row.status,
 			amount: row.amount.toFixed(4),
 			fee: row.fee.toFixed(4),
+			tax: (row.tax ?? 0).toFixed(4),
 			valueDate: row.valueDate,
 			updatedAt: new Date()
 			// Intentionally NOT updating: category, categoryOverride, notes, city, tags

@@ -8,7 +8,8 @@ import {
 	costGroups,
 	csvColumnMappings,
 	csvUploads,
-	transactions
+	transactions,
+	transactionSecurities
 } from '$lib/server/db/schema.js';
 import { uploadAndParse, type ColumnOverrides } from '$lib/server/parsers/index.js';
 import {
@@ -22,7 +23,7 @@ import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { detectAndLinkTransfers } from '$lib/server/transfer-detector.js';
 import { detectFxPairs, rescanWorkspaceConversions } from '$lib/server/currency-converter.js';
 import { autoTagUpload } from '$lib/server/ai/auto-tag.js';
-import type { NormalizedTransaction } from '$lib/server/parsers/types.js';
+import type { NormalizedTransaction, SecurityDetails } from '$lib/server/parsers/types.js';
 import type { UploadOutcomeChange } from '$lib/server/db/schema.js';
 
 // ─── POST /api/accounts/[id]/import ───────────────────────────────────────────
@@ -119,7 +120,13 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const updatedIds: { id: string; change: UploadOutcomeChange }[] = [];
 	const duplicateIds: string[] = [];
 
-	const toInsert: (typeof transactions.$inferInsert)[] = [];
+	const toInsert: (typeof transactions.$inferInsert & { id: string })[] = [];
+	const securitiesToInsert: (typeof transactionSecurities.$inferInsert)[] = [];
+	const queueInsert = (row: NormalizedTransaction, status: typeof row.status | 'review') => {
+		const tx = buildTxInsert(row, account.id, upload.id, locals.user!.id, status);
+		toInsert.push(tx);
+		if (row.security) securitiesToInsert.push(buildSecurityInsert(tx.id, row.security));
+	};
 
 	// Multiset match over the whole file: each existing row is claimed by at most one file row,
 	// so identical same-day twins are kept distinct (see classifyBatch in dedup.ts).
@@ -129,10 +136,10 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		const dedup = classified[i];
 
 		if (dedup.action === 'insert') {
-			toInsert.push(buildTxInsert(row, account.id, upload.id, locals.user.id, row.status));
+			queueInsert(row, row.status);
 			importedCount++;
 		} else if (dedup.action === 'review') {
-			toInsert.push(buildTxInsert(row, account.id, upload.id, locals.user.id, 'review'));
+			queueInsert(row, 'review');
 			flaggedCount++;
 		} else if (dedup.action === 'update_status' && dedup.existingId) {
 			await applyStatusUpdate(dedup.existingId, row);
@@ -163,11 +170,12 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 	const insertedIds: string[] = [];
 	if (toInsert.length > 0) {
-		const inserted = await db
-			.insert(transactions)
-			.values(toInsert)
-			.returning({ id: transactions.id });
-		insertedIds.push(...inserted.map((r) => r.id));
+		await db.transaction(async (tx) => {
+			await tx.insert(transactions).values(toInsert);
+			if (securitiesToInsert.length > 0)
+				await tx.insert(transactionSecurities).values(securitiesToInsert);
+		});
+		insertedIds.push(...toInsert.map((r) => r.id));
 	}
 
 	// Update upload with actual counts + per-row outcomes (for deep-linking)
@@ -362,18 +370,25 @@ function buildTxInsert(
 	csvUploadId: string,
 	payerUserId: string,
 	status: 'pending' | 'posted' | 'review' | 'reverted'
-): typeof transactions.$inferInsert {
+): typeof transactions.$inferInsert & { id: string } {
 	return {
+		id: crypto.randomUUID(), // set here so the row's security can reference it
+		externalId: row.externalId ?? null,
 		bankAccountId,
 		csvUploadId,
 		accountingDate: row.accountingDate,
 		valueDate: row.valueDate,
 		amount: row.amount.toFixed(4),
 		fee: row.fee.toFixed(4),
+		tax: (row.tax ?? 0).toFixed(4),
 		currency: row.currency,
 		amountOriginal: row.amountOriginal.toFixed(4),
 		currencyOriginal: row.currencyOriginal,
 		description: row.description,
+		// The other party pays an incoming amount and receives an outgoing one.
+		debtorName: row.amount >= 0 ? (row.counterpartyName ?? null) : null,
+		creditorName: row.amount < 0 ? (row.counterpartyName ?? null) : null,
+		counterpartyIbanLast4: row.counterpartyIbanLast4 ?? null,
 		isTransfer: row.isTransferCandidate,
 		isFxCandidate: row.isFxCandidate,
 		category: row.category ?? null,
@@ -384,5 +399,20 @@ function buildTxInsert(
 		status,
 		payerUserId,
 		syncSource: 'csv_upload'
+	};
+}
+
+function buildSecurityInsert(
+	transactionId: string,
+	security: SecurityDetails
+): typeof transactionSecurities.$inferInsert {
+	return {
+		transactionId,
+		eventType: security.eventType,
+		isin: security.isin,
+		name: security.name,
+		assetClass: security.assetClass,
+		shares: security.shares?.toFixed(10) ?? null,
+		price: security.price?.toFixed(10) ?? null
 	};
 }

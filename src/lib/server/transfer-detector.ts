@@ -45,12 +45,14 @@ const matchLegColumns = {
 	accountName: bankAccounts.displayName,
 	institutionName: bankAccounts.institutionName,
 	accountType: bankAccounts.accountType,
+	ibanLast4: bankAccounts.ibanLast4,
 	accountingDate: transactions.accountingDate,
 	valueDate: transactions.valueDate,
 	amount: transactions.amount,
 	currency: transactions.currency,
 	description: transactions.description,
 	notes: transactions.notes,
+	counterpartyIbanLast4: transactions.counterpartyIbanLast4,
 	isTransfer: transactions.isTransfer
 };
 

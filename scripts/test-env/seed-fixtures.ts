@@ -67,6 +67,14 @@ const ACCOUNTS: AccountSpec[] = [
 		files: ['tests/data/myinvestor_eur_full-history.csv']
 	},
 	{
+		displayName: 'Trade Republic',
+		accountType: 'bank',
+		bankProfileId: 'traderepublic',
+		currency: 'EUR',
+		ibanLast4: '6666',
+		files: ['tests/data/traderepublic_eur_full-history.csv']
+	},
+	{
 		displayName: 'Revolut (SEK)',
 		accountType: 'bank',
 		bankProfileId: 'revolut_eu',

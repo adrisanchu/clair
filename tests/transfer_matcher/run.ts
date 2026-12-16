@@ -19,11 +19,31 @@ function check(label: string, ok: boolean, detail = '') {
 }
 
 const ACCOUNTS = {
-	bankinter: { accountName: 'Main', institutionName: 'Bankinter (ES)', accountType: 'bank' },
-	caixa: { accountName: 'Caixa', institutionName: 'CaixaBank (ES)', accountType: 'bank' },
-	revolut: { accountName: 'Rev', institutionName: 'Revolut (EU)', accountType: 'bank' },
-	broker: { accountName: 'Broker', institutionName: 'MyInvestor (ES)', accountType: 'bank' },
-	wallet: { accountName: 'Wallet', institutionName: 'Cash', accountType: 'cash' }
+	bankinter: {
+		accountName: 'Main',
+		institutionName: 'Bankinter (ES)',
+		accountType: 'bank',
+		ibanLast4: '0000'
+	},
+	caixa: {
+		accountName: 'Caixa',
+		institutionName: 'CaixaBank (ES)',
+		accountType: 'bank',
+		ibanLast4: '0000'
+	},
+	revolut: {
+		accountName: 'Rev',
+		institutionName: 'Revolut (EU)',
+		accountType: 'bank',
+		ibanLast4: '0000'
+	},
+	broker: {
+		accountName: 'Broker',
+		institutionName: 'MyInvestor (ES)',
+		accountType: 'bank',
+		ibanLast4: '0000'
+	},
+	wallet: { accountName: 'Wallet', institutionName: 'Cash', accountType: 'cash', ibanLast4: null }
 } as const;
 
 function leg(
@@ -44,6 +64,7 @@ function leg(
 		currency: 'EUR',
 		description,
 		notes: null,
+		counterpartyIbanLast4: null,
 		isTransfer: true,
 		...extra
 	};
@@ -198,6 +219,25 @@ console.log('\nSeveral candidates');
 	check(
 		'both options are offered, once',
 		r.suggestions.get('out')?.length === 2 && r.suggestions.size === 1
+	);
+}
+
+{
+	// Two identical payments, one from an account Clair doesn't know: the IBAN tells which.
+	const legs = [
+		leg('out', 'bankinter', '2026-09-24', -1000, 'TRANS INM/ Laura Gomez', { ibanLast4: '1111' }),
+		leg('mine', 'broker', '2026-09-24', 1000, 'Transfer from LAURA GOMEZ (··1111)', {
+			counterpartyIbanLast4: '1111'
+		}),
+		leg('unknown', 'broker', '2026-09-24', 1000, 'Transfer from LAURA GOMEZ (··2222)', {
+			counterpartyIbanLast4: '2222'
+		})
+	];
+	check('matching IBAN digits settle a tie', eq(run(legs).links, ['out>mine']));
+	const saved = legs.map((l) => ({ ...l, ibanLast4: '9999' }));
+	check(
+		'wrong digits on the account only lose the hint',
+		run(saved).suggestions.get('out')?.length === 2
 	);
 }
 

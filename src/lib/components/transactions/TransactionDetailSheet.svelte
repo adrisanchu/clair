@@ -40,6 +40,11 @@
 	// (and the row is deletable). Bank rows keep these immutable (dedup anchor, see #42).
 	const isCash = $derived(tx?.accountType === 'cash');
 
+	/** Share count without trailing zeros (fractional shares go to 10 decimals). */
+	function formatShares(n: number): string {
+		return n.toLocaleString('es-ES', { maximumFractionDigits: 10 });
+	}
+
 	let description = $state('');
 	let amountInput = $state('');
 	let dateInput = $state('');
@@ -121,7 +126,11 @@
 		fieldError = null;
 		submitting = true;
 		try {
-			const payload: Record<string, unknown> = { notes: notes.trim() || null, isTransfer, costGroup };
+			const payload: Record<string, unknown> = {
+				notes: notes.trim() || null,
+				isTransfer,
+				costGroup
+			};
 			// Cash rows can also edit the bank-authored fields.
 			if (isCash) {
 				payload.description = description.trim();
@@ -172,7 +181,8 @@
 	<Sheet.Content side="right" class="flex w-full flex-col sm:max-w-md">
 		<Sheet.Header>
 			<Sheet.Title>Transaction details</Sheet.Title>
-			<Sheet.Description>Edit the note, or link this as a transfer or conversion.</Sheet.Description>
+			<Sheet.Description>Edit the note, or link this as a transfer or conversion.</Sheet.Description
+			>
 		</Sheet.Header>
 
 		{#if tx}
@@ -203,7 +213,9 @@
 							disabled={submitting}
 							class="w-full min-w-0 rounded-md border border-input bg-transparent px-2.5 py-1.5 font-mono text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
 						/>
-						<p class="text-[10px] text-text-tertiary">Negative for spending, positive for income.</p>
+						<p class="text-[10px] text-text-tertiary">
+							Negative for spending, positive for income.
+						</p>
 					</div>
 					<div class="grid grid-cols-[minmax(0,1fr)_8rem] items-start gap-3">
 						<div class="grid min-w-0 gap-1.5">
@@ -253,13 +265,17 @@
 					<dd class="text-right text-text-secondary">
 						{effectiveCategory}
 						{#if aiSuggested}
-							<span class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary">
+							<span
+								class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary"
+							>
 								<AiMark size={9} />
 								Suggested by AI{#if confidencePct != null}
 									· <span class="font-mono tabular-nums">{confidencePct}%</span>{/if}
 							</span>
 						{:else if aiUnsure}
-							<span class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary">
+							<span
+								class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary"
+							>
 								<AiMark size={9} variant="unsure" />
 								AI wasn’t confident enough to pick one
 							</span>
@@ -272,6 +288,38 @@
 						<dd class="text-right text-text-secondary">
 							<Amount value={tx.fee} currency={tx.currency} size="xs" colorize={false} />
 						</dd>
+					{/if}
+					{#if tx.tax !== 0}
+						<dt class="text-text-tertiary">{tx.tax > 0 ? 'Tax' : 'Tax refund'}</dt>
+						<dd class="text-right text-text-secondary">
+							<Amount value={Math.abs(tx.tax)} currency={tx.currency} size="xs" colorize={false} />
+						</dd>
+					{/if}
+					{#if tx.security}
+						{@const s = tx.security}
+						<dt class="text-text-tertiary">Security</dt>
+						<dd class="text-right text-text-secondary">
+							{s.name}
+							{#if s.isin || s.assetClass}
+								<span class="mt-0.5 block text-[11px] text-text-tertiary">
+									{#if s.assetClass}<span class="capitalize">{s.assetClass.toLowerCase()}</span
+										>{/if}{#if s.assetClass && s.isin}
+										·
+									{/if}{#if s.isin}<span class="font-mono">{s.isin}</span>{/if}
+								</span>
+							{/if}
+						</dd>
+						{#if s.shares !== null}
+							<dt class="text-text-tertiary">
+								{s.eventType === 'dividend' ? 'Shares held' : 'Shares'}
+							</dt>
+							<dd class="text-right text-text-secondary">
+								<span class="font-mono tabular-nums">{formatShares(s.shares)}</span>
+								{#if s.price !== null}
+									× <Amount value={s.price} currency={tx.currency} size="xs" colorize={false} />
+								{/if}
+							</dd>
+						{/if}
 					{/if}
 				</dl>
 
@@ -312,8 +360,8 @@
 							Currency conversion
 						</span>
 						<p class="text-xs text-text-tertiary">
-							Linked with a transaction in another account (EUR ↔ foreign). Open it to see the
-							rate and paired leg, or to unlink.
+							Linked with a transaction in another account (EUR ↔ foreign). Open it to see the rate
+							and paired leg, or to unlink.
 						</p>
 						{#if onlink}
 							<Button
@@ -446,8 +494,8 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Delete this transaction?</AlertDialog.Title>
 			<AlertDialog.Description>
-				This permanently removes the transaction and updates the account balance. If it's linked as a
-				transfer, the counterpart will be unlinked (not deleted). This can't be undone.
+				This permanently removes the transaction and updates the account balance. If it's linked as
+				a transfer, the counterpart will be unlinked (not deleted). This can't be undone.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>

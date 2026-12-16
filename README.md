@@ -102,6 +102,23 @@ docker compose up -d
 npm run dev                 # uses DATABASE_URL from .env (port 5432)
 ```
 
+### Back up and restore dev
+
+Take a backup before applying a migration or anything else that could lose data. It only reads the
+database, so the app can stay running. Backups hold real financial data: keep them outside the repo.
+
+```bash
+mkdir -p ~/clair-backups
+docker exec clair_db pg_dump -U root -d local -Fc > ~/clair-backups/clair-preview-$(date +%Y%m%d-%H%M%S).dump
+```
+
+Restore into a **new** database, never over the live one, and check it before switching to it:
+
+```bash
+docker exec clair_db createdb -U root restore_tmp
+docker exec -i clair_db pg_restore -U root -d restore_tmp --exit-on-error < ~/clair-backups/<file>.dump
+```
+
 ### Running against test
 
 ```bash

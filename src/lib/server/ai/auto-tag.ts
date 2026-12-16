@@ -1,6 +1,11 @@
 import { and, eq, gt, inArray, isNull, isNotNull, desc, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db/index.js';
-import { bankAccounts, categories, transactions } from '$lib/server/db/schema.js';
+import {
+	bankAccounts,
+	categories,
+	transactions,
+	transactionSecurities
+} from '$lib/server/db/schema.js';
 import { untaggedWhere } from '$lib/server/db/queries.js';
 import { isAiAvailable, tagBatch, type TagItem, type TagResult } from './tagger.js';
 import { CONFIDENCE_LOW, TAG_BATCH_SIZE } from '$lib/constants/ai.js';
@@ -30,7 +35,9 @@ const candidateColumns = {
 	currency: transactions.currency,
 	notes: transactions.notes,
 	creditorName: transactions.creditorName,
-	debtorName: transactions.debtorName
+	debtorName: transactions.debtorName,
+	// A trade or dividend (broker rows only).
+	hasSecurity: sql<boolean>`EXISTS (SELECT 1 FROM ${transactionSecurities} WHERE ${transactionSecurities.transactionId} = ${transactions.id})`
 };
 
 type CandidateRow = {
@@ -41,6 +48,7 @@ type CandidateRow = {
 	notes: string | null;
 	creditorName: string | null;
 	debtorName: string | null;
+	hasSecurity: boolean;
 };
 
 function toTagItem(tx: CandidateRow): TagItem {
@@ -197,10 +205,13 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 					continue;
 				}
 
-				// A payment to or from another person is real spending or income. Flagging it as a
-				// transfer would drop it from every report.
+				// A payment to or from another person is real spending or income, and a trade or
+				// dividend has no other leg in Clair. Flagging either as a transfer would drop it
+				// from every report.
 				const isTransfer =
-					result.isTransfer && !PERSON_TO_PERSON_PATTERN.test(row.description);
+					result.isTransfer &&
+					!row.hasSecurity &&
+					!PERSON_TO_PERSON_PATTERN.test(row.description);
 
 				const updated = await tx
 					.update(transactions)

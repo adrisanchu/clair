@@ -62,6 +62,12 @@ Dates come in two formats depending on where the export was made: `dd/MM/yyyy HH
 | --- | --- | --- |
 | `myinvestor_eur_full-history.csv` | CSV export of the investment cash account, 88 data lines, Apr 2025 → Dec 2026, newest first. UTF-8 (no BOM), CRLF, `;`-delimited: `Fecha de operación \| Fecha de valor \| Concepto \| Importe \| Divisa`, `dd/MM/yyyy`. **No balance column.** Spanish signed amounts (`-1840,73`), including a dot-thousands amount with no decimals (`10.000` = 10000). Last line is an account-opening placeholder (empty concept, amount `0`), dropped silently. Has a pair of identical same-day twins (31/03/2026), `ANUL.` dividend reversals, interest (`PERIODO …`), securities buys/sells, and incoming transfers from Bankinter/Revolut. Amounts sum to the closing cash, 0.02. | `myinvestor_parser` (auto-detection, Spanish number format, placeholder row, twins), seed (`MyInvestor`) |
 
+## Trade Republic (`traderepublic`)
+
+| File | Structure & notable content | Used by |
+| --- | --- | --- |
+| `traderepublic_eur_full-history.csv` | CSV export of the cash and securities account, 23 rows, Sep → Dec 2026, oldest first. UTF-8, every field quoted, dot decimals, 23 columns (`datetime`, `date`, `type`, `symbol`, `shares`, `price`, `amount`, `fee`, `tax`, `transaction_id`, `counterparty_iban`…). **No balance column.** 9 BUY, 2 SELL, 3 DIVIDEND (paid in USD), 2 INTEREST_PAYMENT, 1 REFERRAL, 6 incoming transfers, two of them 1000 on the same day from different IBANs. One row's UTC timestamp falls on the day before its booking date. Net amounts sum to 4542.44. **Contains full IBANs and the owner's name.** | `traderepublic_parser` (run + db-test), seed (`Trade Republic`) |
+
 ## Generic / adaptive detector
 
 | File | Structure & notable content | Used by |

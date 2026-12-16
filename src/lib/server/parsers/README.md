@@ -38,7 +38,9 @@ uploadAndParse(file)              index.ts   ← single entry point
 4. If a column needs handling the generic mapping can't express, add a `POST_NORMALIZE[<id>]`
    hook (runs after `normalizeRow`, before `preCategorize`). If the bank always uses one number
    locale and drops decimals on round amounts (`10.000`), set `decimalSeparator` on the profile
-   instead of relying on `parseAmount`'s per-value auto-detection.
+   instead of relying on `parseAmount`'s per-value auto-detection. If the export has a unique id
+   per row, set `externalIdColumn`: dedup then matches on it first. If a header collides with the
+   category/notes/city/id synonyms but means something else, list it in `ignoredColumns`.
 5. A profile is surfaced in the account-creation dropdowns and accepted by the API
    automatically via `getAllProfiles()` — no UI change needed beyond an optional `BankLogo`
    colour.
@@ -118,3 +120,28 @@ that drifts from them is easy to diagnose. Verify against a fresh reference file
   amount/date transfer-detector pairs them.
 - **Fragile if:** MyInvestor switches to `,` as delimiter, renames columns, or starts exporting
   US-format amounts (the pinned separator would then misread them).
+
+### `traderepublic` — Trade Republic (CSV)
+
+- **Format:** UTF-8 CSV, `,`-delimited, **every field quoted**, header on line 0, oldest first.
+  Auto-detected by `TRADEREPUBLIC_HEADER_FINGERPRINT` (`detectProfile` strips the quotes).
+- **Dates:** `date` is the local booking day. `datetime` is UTC and can fall on the day before
+  (`2026-11-30T23:05Z` = 1 Dec), so only its time of day is used, converted to Europe/Madrid.
+- **Amounts:** dot decimals. `amount` is **gross**; `fee` and `tax` are separate signed columns, so
+  net = `amount + fee + tax`. A positive `tax` is read as a refund (not seen yet).
+- **No balance:** the user types the current cash balance on upload, as with MyInvestor.
+- **Ids:** `transaction_id` is unique per row and becomes `external_id`.
+- **`category`** holds `CASH` / `TRADING`, the bank's own split. It's in `ignoredColumns`, or it
+  would create two junk categories.
+- **Securities:** `BUY`, `SELL` and `DIVIDEND` rows fill `transaction_securities`. `price` is the
+  execution price, never a market value. `shares` is negative on sells (stored positive) and, on
+  dividends, is the quantity **held**: never add it to a position. Any other type with an ISIN is
+  stored as `other`.
+- **Transfers:** every `TRANSFER_*` type is a transfer candidate. Only incoming ones have been seen;
+  outgoing is assumed to follow the same naming. The other party's name is kept, and only the
+  **last 4 digits** of their IBAN, which the transfer matcher compares with the account's.
+- **Descriptions** are rewritten (`Buy trade · Acme`, `Transfer from … (··1234)`), because the
+  originals carry UUIDs and full IBANs.
+- **Not imported:** `payment_reference` and `mcc_code` (empty in the reference file), `fx_rate`
+  (derivable from the original amount).
+- **Fragile if:** the export language changes the column names or type codes.
