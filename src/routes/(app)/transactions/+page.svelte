@@ -192,7 +192,7 @@
 							buttonVariants({ size: 'sm' }),
 							'gap-1.5 rounded-full',
 							activeFilter === tab.key
-								? 'border-transparent bg-primary-500 text-white hover:bg-primary-600'
+								? 'border-transparent bg-primary-500 text-white hover:bg-primary-solid-hover'
 								: 'border-border bg-transparent text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
 						)}
 					>
@@ -417,7 +417,7 @@
 								<tr
 									class={cn(
 										'group border-b border-border transition-colors hover:bg-surface-sunken/60',
-										isReview && 'border-l-2 border-l-amber-400',
+										isReview && 'border-l-2 border-l-warning-400',
 										isReverted && 'opacity-60'
 									)}
 								>
@@ -431,7 +431,7 @@
 										<div class="flex min-w-0 flex-col items-start gap-1">
 											{#if isReview}
 												<Badge
-													class="max-w-full min-w-0 shrink truncate border-amber-200 bg-amber-100 text-[11px] font-medium text-amber-700"
+													class="max-w-full min-w-0 shrink truncate border-warning-200 bg-warning-100 text-[11px] font-medium text-warning-700"
 												>
 													Review Required
 												</Badge>
@@ -485,7 +485,7 @@
 												{:else if isTransfer}
 													<ArrowLeftRight size={13} class="shrink-0 text-text-tertiary" />
 												{:else if isReview}
-													<AlertTriangle size={13} class="shrink-0 text-amber-500" />
+													<AlertTriangle size={13} class="shrink-0 text-warning-500" />
 												{/if}
 												<button
 													type="button"
@@ -498,7 +498,7 @@
 												{#if isPending}
 													<Badge
 														variant="outline"
-														class="shrink-0 border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-700"
+														class="shrink-0 border-warning-200 bg-warning-50 text-[10px] font-medium text-warning-700"
 													>
 														Pending
 													</Badge>
@@ -572,7 +572,7 @@
 												</div>
 											{:else}
 												<div
-													class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-amber-500"
+													class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-warning-500"
 												>
 													<CircleAlert size={10} />
 													<span class="font-mono">— EUR</span>
@@ -620,7 +620,7 @@
 								variant={p === currentPage ? 'default' : 'ghost'}
 								size="icon-sm"
 								onclick={() => setPage(p as number)}
-								class={p === currentPage ? 'bg-primary-500 hover:bg-primary-600' : ''}
+								class={p === currentPage ? 'bg-primary-500 hover:bg-primary-solid-hover' : ''}
 							>
 								{p}
 							</Button>
