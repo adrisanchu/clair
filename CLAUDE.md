@@ -156,6 +156,7 @@ cookies across localhost ports — without it, logging into one would log you ou
 
 > ⚠️ **Never write to the preview DB directly.** Test against `clair_db_test`; when you need
 > real-world data, use an isolated sandbox (below). `npm run db:migrate` targets preview (`.env`).
+> Back it up before migrating: see "Back up and restore dev" in `README.md`.
 
 #### Test — rebuild from scratch any time
 
