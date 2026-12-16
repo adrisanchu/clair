@@ -18,20 +18,20 @@
 
 {#if orphans.length > 0}
 	<section
-		class="mb-8 overflow-hidden rounded-xl border border-amber-200 bg-amber-50/50"
+		class="mb-8 overflow-hidden rounded-xl border border-warning-200 bg-warning-50/50"
 		aria-label="Needs your attention"
 	>
-		<header class="flex items-center gap-2 border-b border-amber-200/70 px-4 py-3">
-			<AlertTriangle size={15} class="text-amber-500" />
-			<h2 class="text-sm font-semibold text-amber-900">Needs your attention</h2>
+		<header class="flex items-center gap-2 border-b border-warning-200/70 px-4 py-3">
+			<AlertTriangle size={15} class="text-warning-500" />
+			<h2 class="text-sm font-semibold text-warning-900">Needs your attention</h2>
 			<span
-				class="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white"
+				class="flex h-4 min-w-4 items-center justify-center rounded-full bg-warning-500 px-1 text-[10px] font-bold text-white"
 			>
 				{orphans.length}
 			</span>
 		</header>
 
-		<ul class="divide-y divide-amber-200/60">
+		<ul class="divide-y divide-warning-200/60">
 			{#each shown as orphan (orphan.tx.id)}
 				<li class="flex items-center justify-between gap-3 px-4 py-2.5">
 					<div class="min-w-0">
@@ -47,7 +47,7 @@
 						<Amount value={orphan.tx.amount} currency={orphan.tx.currency} size="sm" showSign />
 						<button
 							onclick={() => onreconcile(orphan.tx.id)}
-							class="shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50"
+							class="shrink-0 rounded-md border border-warning-300 bg-surface px-2.5 py-1 text-xs font-medium text-warning-800 hover:bg-warning-50"
 						>
 							Reconcile
 						</button>
@@ -56,10 +56,10 @@
 			{/each}
 		</ul>
 
-		<footer class="border-t border-amber-200/70 px-4 py-2">
+		<footer class="border-t border-warning-200/70 px-4 py-2">
 			<a
 				href="/transfers?filter=attention"
-				class="inline-flex items-center gap-1 text-xs font-medium text-amber-800 hover:text-amber-900"
+				class="inline-flex items-center gap-1 text-xs font-medium text-warning-800 hover:text-warning-900"
 			>
 				View all in Transfers
 				<ArrowRight size={12} />

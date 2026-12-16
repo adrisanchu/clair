@@ -41,24 +41,24 @@
 		<div class="mb-6 space-y-2">
 			{#each data.unresolvedFx as fx}
 				<div
-					class="flex items-center justify-between gap-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3"
+					class="flex items-center justify-between gap-4 rounded-lg border border-warning-200 bg-warning-50 px-4 py-3"
 				>
 					<div class="flex items-start gap-3">
-						<AlertTriangle size={16} class="mt-0.5 shrink-0 text-amber-500" />
+						<AlertTriangle size={16} class="mt-0.5 shrink-0 text-warning-500" />
 						<div class="min-w-0">
-							<p class="text-sm font-medium text-amber-800">
+							<p class="text-sm font-medium text-warning-800">
 								{fx.unresolvedCount}
 								{fx.unresolvedCount === 1 ? 'transaction' : 'transactions'} in {fx.accountName} have no
 								EUR rate.
 							</p>
-							<p class="mt-0.5 text-xs text-amber-700">
+							<p class="mt-0.5 text-xs text-warning-700">
 								Upload the matching EUR export or enter a conversion rate manually.
 							</p>
 						</div>
 					</div>
 					<button
 						onclick={() => (resolveFxAccount = fx)}
-						class="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50"
+						class="shrink-0 rounded-md border border-warning-300 bg-surface px-3 py-1.5 text-xs font-medium text-warning-800 hover:bg-warning-50"
 					>
 						Resolve
 					</button>

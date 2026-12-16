@@ -26,7 +26,7 @@
 			class={cn(
 				'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
 				value === opt.value
-					? 'bg-surface text-text-primary shadow-sm'
+					? 'bg-surface-selected text-text-primary shadow-sm'
 					: 'text-text-tertiary hover:text-text-secondary'
 			)}
 		>

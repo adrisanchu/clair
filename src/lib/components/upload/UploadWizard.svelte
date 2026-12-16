@@ -955,7 +955,7 @@
 						<button
 							type="button"
 							class="rounded px-2 py-1 text-xs font-medium transition-colors {!marked
-								? 'bg-surface text-text-primary shadow-xs'
+								? 'bg-surface-selected text-text-primary shadow-xs'
 								: 'text-text-tertiary hover:text-text-secondary'}"
 							onclick={() => (deleteDecisions[del.id] = 'keep')}
 						>
@@ -964,7 +964,7 @@
 						<button
 							type="button"
 							class="flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors {marked
-								? 'bg-danger-600 text-white shadow-xs'
+								? 'bg-danger-solid text-white shadow-xs'
 								: 'text-text-tertiary hover:text-danger-600'}"
 							onclick={() => (deleteDecisions[del.id] = 'remove')}
 						>
@@ -1245,7 +1245,7 @@
 							{:else if decision === 'linked'}
 								<!-- Just linked by user -->
 								<div
-									class="border-success-200 flex items-center gap-2 rounded-lg border bg-success-50 px-3 py-2.5"
+									class="flex items-center gap-2 rounded-lg border border-success-200 bg-success-50 px-3 py-2.5"
 								>
 									<CheckCircle2 size={13} class="shrink-0 text-success-600" />
 									<p class="text-xs font-medium text-success-700">Transfer linked</p>

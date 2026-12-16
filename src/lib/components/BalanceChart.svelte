@@ -82,7 +82,7 @@
 })}
 	<div class="flex w-full items-center justify-between gap-6">
 		<div class="flex items-center gap-1.5">
-			<div class="size-2.5 rounded-[2px] bg-[--color-primary-500]"></div>
+			<div class="size-2.5 rounded-[2px] bg-primary-500"></div>
 			<span class="text-muted-foreground">Balance</span>
 		</div>
 		<span class="font-mono font-medium tabular-nums">{formatBalance(value as number)}</span>

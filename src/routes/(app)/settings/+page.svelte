@@ -1,16 +1,18 @@
 <script lang="ts">
 	import CategoryList from '$lib/components/settings/CategoryList.svelte';
+	import AppearanceSettings from '$lib/components/settings/AppearanceSettings.svelte';
 	import CostGroupList from '$lib/components/settings/CostGroupList.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	type Tab = 'categories' | 'cost-groups';
+	type Tab = 'categories' | 'cost-groups' | 'appearance';
 	let activeTab = $state<Tab>('categories');
 
 	const tabs: { id: Tab; label: string }[] = [
 		{ id: 'categories', label: 'Categories' },
-		{ id: 'cost-groups', label: 'Cost Groups' }
+		{ id: 'cost-groups', label: 'Cost Groups' },
+		{ id: 'appearance', label: 'Appearance' }
 	];
 </script>
 
@@ -40,5 +42,7 @@
 		<CategoryList categories={data.categories} isOwner={data.isOwner} />
 	{:else if activeTab === 'cost-groups'}
 		<CostGroupList costGroups={data.costGroups} isOwner={data.isOwner} />
+	{:else if activeTab === 'appearance'}
+		<AppearanceSettings />
 	{/if}
 </div>

@@ -9,12 +9,12 @@
 	let { name, bankProfileId = '', size = 'md', class: cls = '' }: Props = $props();
 
 	const BANK_COLOURS: Record<string, string> = {
-		revolut_eu: 'bg-gray-900 text-white',
+		revolut_eu: 'bg-gray-900 text-white dark:ring-1 dark:ring-white/20',
 		caixabank_es: 'bg-violet-500 text-white',
 		bankinter_es: 'bg-orange-500 text-white',
 		bbva_es: 'bg-blue-600 text-white',
 		myinvestor_es: 'bg-emerald-500 text-white',
-		traderepublic: 'bg-neutral-700 text-white'
+		traderepublic: 'bg-neutral-700 text-white dark:ring-1 dark:ring-white/20'
 	};
 
 	const FALLBACK_PALETTE = [

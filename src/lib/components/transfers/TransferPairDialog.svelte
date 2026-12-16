@@ -284,8 +284,8 @@
 			<!-- ── Orphan: source + candidate search ─────────────────────────────── -->
 			<div class="space-y-4 py-2">
 				{#if data.source}
-					<div class="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-						<p class="text-[10px] font-semibold tracking-wider text-amber-700 uppercase">
+					<div class="rounded-lg border border-warning-200 bg-warning-50/60 p-3">
+						<p class="text-[10px] font-semibold tracking-wider text-warning-700 uppercase">
 							Unmatched
 						</p>
 						<div class="mt-1 flex items-center justify-between gap-3">
@@ -342,7 +342,7 @@
 									<p class="text-[11px] text-text-tertiary">
 										{c.accountName} · <LegDate leg={c} />
 										{#if c.daysDiff > 0}
-											· <span class="text-amber-600">{c.daysDiff}d apart</span>
+											· <span class="text-warning-600">{c.daysDiff}d apart</span>
 										{/if}
 									</p>
 									{#if c.notes}

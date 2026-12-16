@@ -4,10 +4,11 @@
 > (`clair-prd-main/-backend/-frontend`).
 >
 > **Durable knowledge lives in the maintainer's Obsidian vault, not the repo:**
-> `~/Documents/Vaults/main/clair/` — concept/design notes at the root (vision, architecture,
-> category model, multi-currency, transfers/groups, sharing…), implementation task-plans under
-> `tasks/`, and design/data-flow reference under `reference/`. When a task needs the "why" or a
-> feature's build plan, look there.
+> `~/Code/github.com/adrisanchu/vaults/main/projects/clair/` (its own git repo) — concept/design notes
+> at the root (vision, architecture, category model, multi-currency, transfers/groups, sharing…),
+> one note per task under `tasks/`, and design/data-flow reference under `reference/`. When a task
+> needs the "why" or a feature's build plan, look there. Before creating or updating a task note,
+> read `_meta/conventions.md` in the vault root: it defines the properties and status values.
 
 ## Project
 
@@ -34,7 +35,7 @@ with user data without explicit consent.
 | Database   | PostgreSQL via Docker Compose (local) / Neon (prod)              |
 | ORM        | Drizzle ORM (`drizzle-orm` + `postgres` driver)                  |
 | AI         | Anthropic Claude Haiku — Phase 5 only                            |
-| Email      | Resend — invites                                                 |
+| Email      | Resend — invites (planned, not wired up yet)                     |
 | Deploy     | Vercel (SvelteKit adapter)                                       |
 
 ## Critical: Svelte 5 / SvelteKit Patterns
@@ -220,7 +221,7 @@ ORIGIN="http://localhost:5173"
 BETTER_AUTH_SECRET="..."        # 32+ chars, generate with: openssl rand -base64 32
 BETTER_AUTH_URL="http://localhost:5173"
 ANTHROPIC_API_KEY="sk-ant-..."  # optional — AI tagging skips gracefully without it
-RESEND_API_KEY="re_..."         # for email invites
+RESEND_API_KEY="re_..."         # for email invites (not used yet)
 EMAIL_FROM="noreply@clair.app"
 ```
 
@@ -229,13 +230,15 @@ EMAIL_FROM="noreply@clair.app"
 ```
 src/routes/
 ├── (auth)/              ← public routes
-│   ├── login/
-│   └── invite/[token]/
+│   └── login/              (invite/[token]/ is planned: issue #22)
 ├── (app)/               ← protected layout
 │   ├── +layout.server.ts   ← if (!locals.user) redirect('/login')
 │   ├── dashboard/
 │   ├── accounts/
 │   ├── transactions/
+│   ├── transfers/
+│   ├── insights/
+│   ├── upload/
 │   ├── export/
 │   └── settings/
 └── api/                 ← always check locals.user at the top of every handler
@@ -258,6 +261,11 @@ src/routes/
 - Design aesthetic: Mynt/Revolut — crisp white, generous whitespace, bold monospace numbers
 - No gradients, glassmorphism, dark-by-default, or heavy custom animations
 - Design tokens defined in `src/routes/layout.css` using Tailwind v4 `@theme` directive
+- **Dark mode:** `.dark` in `layout.css` redefines the same token names, so use tokens rather than
+  `dark:` variants or raw colours (`bg-white`, `amber-*`). A new colour token needs a dark value.
+  - Fills under white text: `*-500` or `*-solid` (`bg-danger-solid`), never 600/700, which turn pale in dark.
+  - Selected pill on a `bg-surface-sunken` track: `bg-surface-selected`.
+  - `npx tsx tests/theme_contrast/run.ts` checks coverage and contrast.
 
 ## Bank Profile IDs
 
@@ -270,20 +278,20 @@ amounts with separate fee and tax, securities). `bbva_es` is not yet built.
 
 ## Build Phases
 
-> Status reflects the codebase as of the `feat/is-transfer-category-split` branch. Verify against
+> Status checked against the code on 2026-12-17. Verify against
 > `src/` before trusting — this table drifts.
 
 | Phase | Description                                                | Status       |
 | ----- | ---------------------------------------------------------- | ------------ |
-| 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Complete** |
+| 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Partial** — all but the invite flow (#22): only the `invites` table exists |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
 | 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es`, `traderepublic` parsers exist (no BBVA) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |
-| 7     | Settings, upload history, mobile polish, empty states      | In progress  |
+| 7     | Settings, upload history, mobile polish, empty states      | In progress — upload history and empty states done; Settings lacks the CSV columns, members and account tabs (#13) |
 | —     | Multi-currency (FX conversions, EUR-unified reporting)     | **Complete** — `currency-converter.ts`, `currency_conversions` |
-| —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **not built** (no `groups` tables) — in progress on current branch |
+| —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **not built** (#48) |
 
 ## Design Decisions
 

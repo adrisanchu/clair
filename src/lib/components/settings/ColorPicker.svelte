@@ -27,7 +27,7 @@
 			<button
 				{...props}
 				type="button"
-				class="h-6 w-6 rounded-full border-2 border-white shadow-sm ring-1 ring-border transition-shadow hover:ring-2 hover:ring-primary-500/50"
+				class="h-6 w-6 rounded-full border-2 border-surface shadow-sm ring-1 ring-border transition-shadow hover:ring-2 hover:ring-primary-500/50"
 				style="background-color: {value}"
 				aria-label="Pick color"
 			></button>
