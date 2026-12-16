@@ -1,11 +1,10 @@
 // ─── Colour mode (mode-watcher) ───────────────────────────────────────────────
-// Clair is light-only for now: the components aren't dark-mode ready yet, and following the
-// OS ("system") turned native checkboxes/scrollbars black for dark-OS users. A future Settings
-// selector will call mode-watcher's `setMode('light' | 'dark' | 'system')`, which persists the
-// choice under THEME_MODE_STORAGE_KEY.
-export const DEFAULT_THEME_MODE = 'light' as const;
+// New browsers follow the OS. The Settings → Appearance selector calls mode-watcher's
+// `setMode('light' | 'dark' | 'system')`, which saves the choice per browser under
+// THEME_MODE_STORAGE_KEY. Browsers that used Clair while it was light-only have "light" saved,
+// so they stay light until the user picks another mode.
+export const DEFAULT_THEME_MODE = 'system' as const;
 
-// Our own localStorage key rather than mode-watcher's default ("mode-watcher-mode"): browsers
-// that already stored "system" under the default key would otherwise ignore DEFAULT_THEME_MODE.
-// mode-watcher removes the old key when this one takes over.
+// Our own localStorage key rather than mode-watcher's default ("mode-watcher-mode"): that one
+// may hold a stale value from before Clair set its own default.
 export const THEME_MODE_STORAGE_KEY = 'clair-mode';
