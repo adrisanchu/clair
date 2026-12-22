@@ -72,10 +72,12 @@ export function normalizeRow(
 	dateFormat: string = profile.dateFormat
 ): NormalizedTransaction | null {
 	const sep = profile.decimalSeparator;
+	// Split columns: some banks export debits unsigned, others already negative (Pluxee's
+	// "(19.50)"), so the column decides the direction, not the sign.
 	const grossAmount = profile.amountColumn
 		? parseAmount(raw[profile.amountColumn], sep)
-		: parseAmount(raw[profile.creditColumn!] ?? '', sep) -
-			parseAmount(raw[profile.debitColumn!] ?? '', sep);
+		: Math.abs(parseAmount(raw[profile.creditColumn!] ?? '', sep)) -
+			Math.abs(parseAmount(raw[profile.debitColumn!] ?? '', sep));
 
 	// Fee/commission is always a cost, stored non-negative. Net effect on the balance is
 	// gross − fee (uniform for income and expenses), so we fold it into `amount` at parse time.
