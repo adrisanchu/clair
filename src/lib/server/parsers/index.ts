@@ -72,17 +72,20 @@ export function detectProfile(csvText: string): string | null {
 
 /**
  * Attempt to detect the bank profile from an XLSX buffer.
- * Reads only the first 10 rows (cheap) and matches the header row against known fingerprints.
+ * Reads only the first 20 rows (cheap) and matches the header row against known fingerprints.
  * Returns the profileId string or null if no match.
  */
 export function detectXLSXProfile(buffer: Buffer): string | null {
 	try {
-		const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows: 10 });
+		const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows: 20 });
 		const sheet = workbook.Sheets[workbook.SheetNames[0]];
+		// range: 0 → rows[i] is absolute sheet row i, the same index a profile's `skipRows`
+		// uses. Without it, indexes start at the sheet's first used row (Pluxee's is row 2).
 		const rows = XLSX.utils.sheet_to_json<string[]>(sheet, {
 			header: 1,
 			defval: '',
-			raw: false
+			raw: false,
+			range: 0
 		}) as string[][];
 
 		// Bankinter: header at row index 8 (Excel row 9)
