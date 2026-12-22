@@ -2,7 +2,8 @@
 /**
  * Pure unit test for parseAmount (parsers/normalizer.ts). Covers the formats banks use:
  * comma-decimal, dot-thousands, US-style, and currency codes glued to the number
- * (CaixaBankNow's Saldo column: "4.396,07EUR" used to parse as 4.39607).
+ * (CaixaBankNow's Saldo column: "4.396,07EUR" used to parse as 4.39607), and accounting-style
+ * negatives in parentheses.
  *
  * Run: npx tsx tests/parse_amount/run.ts
  */
@@ -19,6 +20,11 @@ const cases: Array<[string, number, (',' | '.')?]> = [
 	['€ -12,50', -12.5],
 	['', 0],
 	['3846.95', 3846.95],
+	// Accounting-style negatives, as spreadsheet formats render them (Pluxee's Debito)
+	['(19.50)', -19.5],
+	['(1,234.50)', -1234.5],
+	['(1.234,50)', -1234.5],
+	['0.00 ', 0],
 	// Profile-pinned locale (BankParserProfile.decimalSeparator), e.g. MyInvestor's "10.000"
 	['10.000', 10000, ','],
 	['-1.840,73', -1840.73, ','],
