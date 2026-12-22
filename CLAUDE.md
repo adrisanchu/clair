@@ -269,12 +269,13 @@ src/routes/
 
 ## Bank Profile IDs
 
-Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es` · `traderepublic`
+Planned set: `revolut_eu` · `caixabank_es` · `bankinter_es` · `bbva_es` · `myinvestor_es` · `traderepublic` · `pluxee_es`
 
 **Implemented parsers** (`src/lib/server/parsers/profiles/`): `revolut_eu` (CSV), `bankinter_es` (XLSX),
 `caixabank_es` (legacy binary `.xls`, read by SheetJS through the XLSX path), `myinvestor_es`
 (`;`-delimited CSV, Spanish amounts pinned via `decimalSeparator`), `traderepublic` (quoted CSV, gross
-amounts with separate fee and tax, securities). `bbva_es` is not yet built.
+amounts with separate fee and tax, securities), `pluxee_es` (Pluxee restaurant card XLSX, header on
+row 15, negative debits). `bbva_es` is not yet built.
 
 ## Build Phases
 
@@ -285,7 +286,7 @@ amounts with separate fee and tax, securities). `bbva_es` is not yet built.
 | ----- | ---------------------------------------------------------- | ------------ |
 | 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Partial** — all but the invite flow (#22): only the `invites` table exists |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
-| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es`, `traderepublic` parsers exist (no BBVA) |
+| 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es`, `traderepublic`, `pluxee_es` parsers exist (no BBVA) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |

@@ -145,3 +145,29 @@ that drifts from them is easy to diagnose. Verify against a fresh reference file
 - **Not imported:** `payment_reference` and `mcc_code` (empty in the reference file), `fx_rate`
   (derivable from the original amount).
 - **Fragile if:** the export language changes the column names or type codes.
+
+### `pluxee_es` — Pluxee restaurant card (XLSX)
+
+- **Not a bank:** the "Tarjeta Restaurante" meal card. Its export has a running balance, so it
+  imports like a bank account (no IBAN).
+- **Format:** modern `.xlsx`, one sheet. A card-holder block (card number, name, DNI) and a balance
+  summary sit above the header on Excel row 15. The sheet's used range starts at **A2**, so the
+  header is absolute row index 14 (`skipRows: 14`) but index 13 when counted from the used range.
+  `detectXLSXProfile` reads with `range: 0` so its indexes are absolute, like `skipRows`.
+  Auto-detected by `PLUXEE_ES_HEADER_FINGERPRINT` at that row.
+- **Dates:** `F. Movimiento` (the purchase day, `dd/MM/yyyy`) + `Fecha Cargo` (charged, usually the
+  next day) as the value date. Stored as Excel serials; read through their display format.
+- **Amounts:** split columns. `Debito` is exported **negative** and, read as text, in accounting
+  style (`(19.50)`): `parseAmount` reads parentheses as negative and `normalizeRow` ignores the sign
+  of a debit column. `Credito` holds the monthly `CARGA` top-up. `Movimiento` has always been 0; the
+  `pluxee_es` `POST_NORMALIZE` hook adds it as exported, so `Saldo Inicial + Debito + Credito +
+  Movimiento = Saldo Final` keeps holding. EUR only, no fee/status column.
+- **Balance:** `Saldo Final` is the balance after the row. `Saldo Inicial` repeats the previous row's.
+- **Type:** `Tipo` = `CONSUMO` (purchase), `CARGA` (top-up), `SALDO` (summary). A `CARGA` is paid by the
+  employer: income, not a transfer (no counterpart account).
+- **SALDO rows:** the first and last rows are opening/closing summaries with no merchant and 0
+  amounts, dropped silently as placeholders. The closing one is self-inconsistent in the reference
+  file (19.16 → 124.86, matching the summary block's "Saldo Final"), so neither it nor the summary
+  block is trusted; the row chain is.
+- **Fragile if:** Pluxee adds or removes a line above the header (shifts row 15), renames columns,
+  or starts using `Movimiento` with a meaning that isn't "signed adjustment".
