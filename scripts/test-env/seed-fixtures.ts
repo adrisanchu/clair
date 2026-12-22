@@ -75,6 +75,14 @@ const ACCOUNTS: AccountSpec[] = [
 		files: ['tests/data/traderepublic_eur_full-history.csv']
 	},
 	{
+		displayName: 'Pluxee',
+		accountType: 'bank',
+		bankProfileId: 'pluxee_es',
+		currency: 'EUR',
+		ibanLast4: '7777',
+		files: ['tests/data/pluxee_eur_2026-full-year.xlsx']
+	},
+	{
 		displayName: 'Revolut (SEK)',
 		accountType: 'bank',
 		bankProfileId: 'revolut_eu',
