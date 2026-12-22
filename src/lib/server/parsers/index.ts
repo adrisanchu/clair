@@ -24,6 +24,7 @@ import {
 	normalizeTradeRepublic,
 	TRADEREPUBLIC_HEADER_FINGERPRINT
 } from './profiles/traderepublic.js';
+import { pluxee_es, normalizePluxee, PLUXEE_ES_HEADER_FINGERPRINT } from './profiles/pluxee_es.js';
 
 // ─── Profile registry ──────────────────────────────────────────────────────
 
@@ -32,7 +33,8 @@ const PROFILES: Record<string, BankParserProfile> = {
 	bankinter_es,
 	caixabank_es,
 	myinvestor_es,
-	traderepublic
+	traderepublic,
+	pluxee_es
 };
 
 export function getProfile(bankProfileId: string): BankParserProfile | null {
@@ -105,6 +107,15 @@ export function detectXLSXProfile(buffer: Buffer): string | null {
 		) {
 			return 'caixabank_es';
 		}
+
+		// Pluxee: header at row index 14 (Excel row 15), below the card holder and balance summary
+		const pluxeeHeader = rows[14];
+		if (
+			pluxeeHeader &&
+			PLUXEE_ES_HEADER_FINGERPRINT.every((col, i) => pluxeeHeader[i]?.trim() === col)
+		) {
+			return 'pluxee_es';
+		}
 	} catch {
 		// not a valid XLSX file
 	}
@@ -143,7 +154,9 @@ const POST_NORMALIZE: Partial<
 		const isNoise = /^fecha de operaci(?:o|ó)n/i.test(masDatos);
 		return { ...row, notes: isNoise || !masDatos ? row.notes : masDatos };
 	},
-	traderepublic: normalizeTradeRepublic
+	traderepublic: normalizeTradeRepublic,
+	// Pluxee: fold the (always 0 so far) `Movimiento` column into the amount.
+	pluxee_es: normalizePluxee
 };
 
 // ─── Parse ────────────────────────────────────────────────────────────────
