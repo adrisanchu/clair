@@ -68,6 +68,12 @@ Dates come in two formats depending on where the export was made: `dd/MM/yyyy HH
 | --- | --- | --- |
 | `traderepublic_eur_full-history.csv` | CSV export of the cash and securities account, 23 rows, Sep → Dec 2026, oldest first. UTF-8, every field quoted, dot decimals, 23 columns (`datetime`, `date`, `type`, `symbol`, `shares`, `price`, `amount`, `fee`, `tax`, `transaction_id`, `counterparty_iban`…). **No balance column.** 9 BUY, 2 SELL, 3 DIVIDEND (paid in USD), 2 INTEREST_PAYMENT, 1 REFERRAL, 6 incoming transfers, two of them 1000 on the same day from different IBANs. One row's UTC timestamp falls on the day before its booking date. Net amounts sum to 4542.44. **Contains full IBANs and the owner's name.** | `traderepublic_parser` (run + db-test), seed (`Trade Republic`) |
 
+## Pluxee (`pluxee_es`)
+
+| File | Structure & notable content | Used by |
+| --- | --- | --- |
+| `pluxee_eur_2026-full-year.xlsx` | XLSX export of the Pluxee restaurant card, 209 rows, 1 Jan → 18 Dec 2026, oldest first. The sheet's used range starts at A2; a card-holder block and a balance summary sit above the header on Excel row 15: `F. Movimiento \| Fecha Cargo \| Comercio \| Tipo \| Saldo Inicial \| Debito \| Credito \| Movimiento \| Saldo Final`. Dates are Excel serials shown as `dd/MM/yyyy`. 196 `CONSUMO` (debits exported negative, read as `(19.50)`), 11 `CARGA` (+170 top-ups), 2 `SALDO` summary rows (the closing one is self-inconsistent: 19.16 → 124.86). `Movimiento` is always 0. 11 groups of identical same-day twins. Amounts sum to −93.83; balance 112.99 → 19.16. **Contains the card number, the holder's name and DNI.** | `pluxee_parser` (auto-detection, signs, SALDO rows dropped, balance chain, twins), seed (`Pluxee`) |
+
 ## Generic / adaptive detector
 
 | File | Structure & notable content | Used by |

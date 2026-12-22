@@ -72,10 +72,12 @@ export function normalizeRow(
 	dateFormat: string = profile.dateFormat
 ): NormalizedTransaction | null {
 	const sep = profile.decimalSeparator;
+	// Split columns: some banks export debits unsigned, others already negative (Pluxee's
+	// "(19.50)"), so the column decides the direction, not the sign.
 	const grossAmount = profile.amountColumn
 		? parseAmount(raw[profile.amountColumn], sep)
-		: parseAmount(raw[profile.creditColumn!] ?? '', sep) -
-			parseAmount(raw[profile.debitColumn!] ?? '', sep);
+		: Math.abs(parseAmount(raw[profile.creditColumn!] ?? '', sep)) -
+			Math.abs(parseAmount(raw[profile.debitColumn!] ?? '', sep));
 
 	// Fee/commission is always a cost, stored non-negative. Net effect on the balance is
 	// gross − fee (uniform for income and expenses), so we fold it into `amount` at parse time.
@@ -261,10 +263,14 @@ export function parseAmount(raw: string, decimalSeparator?: ',' | '.'): number {
 	if (!raw?.trim()) return 0;
 	// Strip currency codes/symbols ("4.396,07EUR", "€ -12,00") so the decimal-format test
 	// below sees a clean number. Keeps digits, separators and the sign only.
-	const cleaned = raw
+	let cleaned = raw
 		.trim()
 		.replace(/[A-Za-z€$£¥ ]/g, '')
 		.replace(/\s/g, '');
+	// Accounting-style negative: "(19.50)" means -19.50. Spreadsheet number formats render
+	// negatives this way when read as formatted text (e.g. Pluxee's Debito column).
+	const parenthesised = /^\(([^()]*)\)$/.exec(cleaned);
+	if (parenthesised) cleaned = `-${parenthesised[1].replace(/^-/, '')}`;
 	// Detect comma-decimal format: "1.234,56" or "-33,00" — unless the profile pins it.
 	const hasCommaDecimal =
 		decimalSeparator === ','

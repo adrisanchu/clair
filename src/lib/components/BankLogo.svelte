@@ -14,7 +14,8 @@
 		bankinter_es: 'bg-orange-500 text-white',
 		bbva_es: 'bg-blue-600 text-white',
 		myinvestor_es: 'bg-emerald-500 text-white',
-		traderepublic: 'bg-neutral-700 text-white dark:ring-1 dark:ring-white/20'
+		traderepublic: 'bg-neutral-700 text-white dark:ring-1 dark:ring-white/20',
+		pluxee_es: 'bg-teal-500 text-white'
 	};
 
 	const FALLBACK_PALETTE = [
