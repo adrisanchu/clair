@@ -17,6 +17,7 @@ import { authUser } from './auth.schema';
 import { CATEGORY_KINDS } from '../../constants/categories';
 import { SECURITY_EVENTS } from '../../constants/securities';
 import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
+import { LINK_TYPES } from '../../constants/links';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -62,6 +63,8 @@ export const categoryKindEnum = pgEnum('category_kind', CATEGORY_KINDS);
 export const streamKindEnum = pgEnum('stream_kind', STREAM_KINDS);
 
 export const streamStatusEnum = pgEnum('stream_status', STREAM_STATUSES);
+
+export const transactionLinkTypeEnum = pgEnum('transaction_link_type', LINK_TYPES);
 
 // ─── Workspaces ────────────────────────────────────────────────────────────
 
@@ -324,6 +327,42 @@ export const transactionShares = coreSchema.table(
 	(t) => [
 		uniqueIndex('transaction_shares_tx_user_idx').on(t.transactionId, t.userId),
 		check('transaction_shares_share_chk', sql`${t.share} >= 0 AND ${t.share} <= 1`)
+	]
+);
+
+// ─── Transaction links ─────────────────────────────────────────────────────
+// Obsidian-style relations between transactions: an inflow (`from`) that pays back part or all of
+// an outflow (`to`), in the same account or another, any currency. `amount` is the part of `from`
+// given to `to`, in `from`'s currency (null = all of it). Many-to-many: one Bizum can cover a dinner
+// and two taxis; one dinner can be paid back by three friends. Reports count the outflow at its net
+// amount and the inflow only for what isn't allocated (`reportedEurSql`). Balances never change.
+
+export const transactionLinks = coreSchema.table(
+	'transaction_links',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		workspaceId: text('workspace_id')
+			.notNull()
+			.references(() => workspaces.id),
+		fromTxId: text('from_tx_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		toTxId: text('to_tx_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		type: transactionLinkTypeEnum('type').notNull(),
+		amount: numeric('amount', { precision: 15, scale: 4 }),
+		// createdById references auth.user.id — enforced at app layer
+		createdById: text('created_by_id').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('transaction_links_pair_idx').on(t.fromTxId, t.toTxId),
+		index('transaction_links_to_idx').on(t.toTxId),
+		check('transaction_links_not_self_chk', sql`${t.fromTxId} <> ${t.toTxId}`),
+		check('transaction_links_amount_chk', sql`${t.amount} IS NULL OR ${t.amount} > 0`)
 	]
 );
 

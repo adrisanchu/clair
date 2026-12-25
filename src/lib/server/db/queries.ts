@@ -212,13 +212,35 @@ export function effectiveShareSql(userId: string) {
 const rowEurSql = sql<string>`(CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN ${transactions.amount}::numeric ELSE ${transactions.amountEur}::numeric END)`;
 
 /**
- * The EUR value a report counts for the current row under a lens. One place for every spending
- * and income aggregation, so the views can't disagree. Balances never use it: they read `amount`.
+ * EUR the current row gains or loses through transaction links — the SQL twin of `netEur()` in
+ * $lib/links.ts: + every allocation it received as an outflow (valued at the paying row's own EUR
+ * rate), − every allocation it gave as an inflow. 0 for a row without links.
+ */
+export const linkNettingSql = sql<string>`(
+	COALESCE((
+		SELECT SUM(COALESCE(l.amount, f.amount) *
+		           CASE WHEN f.currency = ${PRIMARY_CURRENCY} THEN 1 ELSE f.amount_eur / NULLIF(f.amount, 0) END)
+		FROM "core"."transaction_links" l
+		JOIN "core"."transactions" f ON f.id = l.from_tx_id
+		WHERE l.to_tx_id = ${transactions.id}
+	), 0)
+	- COALESCE((
+		SELECT SUM(COALESCE(l.amount, ${transactions.amount}::numeric))
+		FROM "core"."transaction_links" l
+		WHERE l.from_tx_id = ${transactions.id}
+	), 0) * CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN 1
+	             ELSE ${transactions.amountEur}::numeric / NULLIF(${transactions.amount}::numeric, 0) END
+)`;
+
+/**
+ * The EUR value a report counts for the current row under a lens: its face value, netted by its
+ * transaction links (an expense paid back counts at what it really cost), then weighted by the
+ * user's share in the Me lens. One place for every spending and income aggregation, so the views
+ * can't disagree. Balances never use it: they read `amount`.
  */
 export function reportedEurSql(lens: Lens = HOUSEHOLD) {
-	return lens.kind === 'me'
-		? sql<string>`(${rowEurSql} * ${effectiveShareSql(lens.userId)})`
-		: rowEurSql;
+	const net = sql<string>`(${rowEurSql} + ${linkNettingSql})`;
+	return lens.kind === 'me' ? sql<string>`(${net} * ${effectiveShareSql(lens.userId)})` : net;
 }
 
 /** Signed EUR sum of `reportedEurSql` over the grouped rows. */

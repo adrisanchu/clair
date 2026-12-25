@@ -169,6 +169,13 @@
       "when": 1798160834075,
       "tag": "0024_joint_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798161293669,
+      "tag": "0025_transaction_links",
+      "breakpoints": true
     }
   ]
 }
