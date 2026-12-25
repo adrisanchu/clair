@@ -233,6 +233,10 @@ export async function queryLinkCandidates(
 ): Promise<LinkCandidate[]> {
 	const [{ tx }] = await loadRows([txId], accessibleIds);
 	const sign = parseFloat(tx.amount) > 0 ? sql`< 0` : sql`> 0`;
+	// The source's day, read in SQL: a raw Date in a sql`` template isn't serialised by the driver,
+	// and formatting it in JS would shift it by the timezone.
+	const sourceDay = sql`(SELECT s.accounting_date::date FROM "core"."transactions" s WHERE s.id = ${tx.id})`;
+	const daysApart = sql`abs(${transactions.accountingDate}::date - ${sourceDay})`;
 	const term = q.trim();
 	const rows = await db
 		.select({
@@ -242,7 +246,7 @@ export async function queryLinkCandidates(
 			amount: transactions.amount,
 			currency: transactions.currency,
 			accountName: bankAccounts.displayName,
-			daysDiff: sql<number>`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date)`
+			daysDiff: sql<number>`${daysApart}`
 		})
 		.from(transactions)
 		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -255,13 +259,13 @@ export async function queryLinkCandidates(
 				isNull(transactions.transferCounterpartId),
 				isNull(transactions.conversionCounterpartId),
 				sql`${transactions.amount}::numeric ${sign}`,
-				sql`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date) <= ${LINK_SEARCH_WINDOW_DAYS}`,
+				sql`${daysApart} <= ${LINK_SEARCH_WINDOW_DAYS}`,
 				term
 					? or(ilike(transactions.description, `%${term}%`), ilike(transactions.notes, `%${term}%`))
 					: undefined
 			)
 		)
-		.orderBy(sql`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date)`)
+		.orderBy(daysApart)
 		.limit(LINK_CANDIDATES_LIMIT);
 	return rows.map((r) => ({ ...r, amount: parseFloat(r.amount), daysDiff: Number(r.daysDiff) }));
 }

@@ -23,7 +23,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 const { queryCategoryBreakdown, queryTransactionsForExport } =
 	await import('../../src/lib/server/db/queries.js');
-const { createLink, deleteLink, listLinks } =
+const { createLink, deleteLink, listLinks, queryLinkCandidates } =
 	await import('../../src/lib/server/transaction-links.js');
 
 const client = postgres(DATABASE_URL);
@@ -234,6 +234,33 @@ try {
 		'the 300 transfer is fully allocated, never double counted',
 		close(bigView.netEur, 0),
 		String(bigView.netEur)
+	);
+
+	// ── H. Candidate search (the picker) ────────────────────────────────────
+	console.log('\n── H. link candidates ────────────────────────────────────────');
+	const forDinner = await queryLinkCandidates(dinner, '', [...accountIds]);
+	const ids = new Set(forDinner.map((c) => c.id));
+	check(
+		'runs and returns money coming in',
+		forDinner.length > 0 && forDinner.every((c) => c.amount > 0)
+	);
+	check('same account included', ids.has(payback));
+	check('other accounts included', ids.has(big));
+	check('linked transfer legs left out', !ids.has(legB));
+	check(
+		'closest in time first, days apart computed',
+		forDinner.every((c) => c.daysDiff === 0)
+	);
+	const searched = await queryLinkCandidates(dinner, 'REFUND', [...accountIds]);
+	check(
+		'q narrows by description',
+		searched.length === 1 && searched[0].id === sekRefund,
+		JSON.stringify(searched.map((c) => c.description))
+	);
+	const forBizum = await queryLinkCandidates(payback, '', [...accountIds]);
+	check(
+		'from an inflow it lists money going out',
+		forBizum.length > 0 && forBizum.every((c) => c.amount < 0)
 	);
 
 	// ── G. Payback tolerance ────────────────────────────────────────────────
