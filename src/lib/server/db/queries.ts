@@ -402,6 +402,8 @@ export interface TxRow {
 	/** True when this row is an actual leg of a currency conversion (EUR or foreign side).
 	 * Authoritative — unlike `conversionId`, which on foreign rows only marks the rate source. */
 	isConversionLeg: boolean;
+	/** The other leg of its currency conversion (set on both legs), else null. */
+	conversionCounterpartId: string | null;
 	status: 'pending' | 'posted' | 'review' | 'reverted';
 	isTransfer: boolean;
 	transferCounterpartId: string | null;
@@ -628,6 +630,7 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				conversionId: transactions.conversionId,
 				// Authoritative conversion-leg signal: the symmetric self-link, set on both legs.
 				isConversionLeg: sql<boolean>`${transactions.conversionCounterpartId} IS NOT NULL`,
+				conversionCounterpartId: transactions.conversionCounterpartId,
 				status: transactions.status,
 				isTransfer: transactions.isTransfer,
 				transferCounterpartId: transactions.transferCounterpartId,

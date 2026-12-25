@@ -59,8 +59,18 @@
 
 	// Opened from a link badge: the sheet scrolls to its Links section.
 	let detailFocusLinks = $state(false);
-	// Rows on the other side of the link badge being hovered, tinted to show the relation.
-	let linkHighlight = $state<Set<string>>(new Set());
+	// Rows on the other side of the badge being hovered (a transfer, conversion or link), tinted in
+	// that badge's colour so the relation shows: transfer grey, conversion pink, link green.
+	type RelationTone = 'transfer' | 'conversion' | 'link';
+	let highlighted = $state<Map<string, RelationTone>>(new Map());
+	function highlight(ids: (string | null)[] | null, tone: RelationTone) {
+		highlighted = new Map((ids ?? []).filter((id): id is string => !!id).map((id) => [id, tone]));
+	}
+	const TONE_CLASS: Record<RelationTone, string> = {
+		transfer: 'bg-surface-sunken hover:bg-surface-sunken',
+		conversion: 'bg-primary-50 hover:bg-primary-50',
+		link: 'bg-success-50 hover:bg-success-50'
+	};
 
 	function openDetail(tx: (typeof data.rows)[number], focusLinks = false) {
 		detailTx = tx;
@@ -424,7 +434,7 @@
 								<tr
 									class={cn(
 										'group border-b border-border transition-colors hover:bg-surface-sunken/60',
-										linkHighlight.has(tx.id) && 'bg-success-50 hover:bg-success-50',
+										highlighted.has(tx.id) && TONE_CLASS[highlighted.get(tx.id)!],
 										isReview && 'border-l-2 border-l-warning-400',
 										isReverted && 'opacity-60'
 									)}
@@ -459,6 +469,17 @@
 														kind={isConversion ? 'conversion' : 'transfer'}
 														status={transferSettled ? 'settled' : 'candidate'}
 														onclick={() => (dialogTxId = tx.id)}
+														onhighlight={(on) =>
+															highlight(
+																on
+																	? [
+																			isConversionLeg
+																				? tx.conversionCounterpartId
+																				: tx.transferCounterpartId
+																		]
+																	: null,
+																isConversion ? 'conversion' : 'transfer'
+															)}
 													/>
 												{/if}
 												{#if tx.link}
@@ -467,7 +488,7 @@
 														amount={tx.amount}
 														link={tx.link}
 														onclick={() => openDetail(tx, true)}
-														onhighlight={(ids) => (linkHighlight = new Set(ids ?? []))}
+														onhighlight={(ids) => highlight(ids, 'link')}
 													/>
 												{/if}
 											</div>
