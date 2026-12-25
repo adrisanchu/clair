@@ -14,9 +14,12 @@
 		/** Signed amount of this transaction (decides which side it is). */
 		amount: number;
 		currency: string;
+		/** Scroll this section into view once loaded (opened from a link badge). */
+		focus?: boolean;
 	}
 
-	let { txId, amount, currency }: Props = $props();
+	let { txId, amount, currency, focus = false }: Props = $props();
+	let section = $state<HTMLElement | null>(null);
 
 	interface LinkView {
 		id: string;
@@ -67,6 +70,12 @@
 		netEurValue = body.netEur;
 		loaded = true;
 	}
+
+	$effect(() => {
+		if (!focus || !loaded || !section) return;
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		section.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+	});
 
 	$effect(() => {
 		void txId;
@@ -149,7 +158,7 @@
 </script>
 
 {#if loaded}
-	<div class="grid gap-2">
+	<div class="grid scroll-mt-4 gap-2" bind:this={section}>
 		<div class="flex items-center justify-between">
 			<Label>Links</Label>
 			{#if !picking}

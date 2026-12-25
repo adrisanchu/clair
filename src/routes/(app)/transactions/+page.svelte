@@ -23,6 +23,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import NoteHint from '$lib/components/NoteHint.svelte';
 	import TransferHint from '$lib/components/TransferHint.svelte';
+	import LinkHint from '$lib/components/LinkHint.svelte';
 	import TransferPairDialog from '$lib/components/transfers/TransferPairDialog.svelte';
 	import TransactionDetailSheet from '$lib/components/transactions/TransactionDetailSheet.svelte';
 	import CategorySelector from '$lib/components/CategorySelector.svelte';
@@ -56,8 +57,14 @@
 	let detailTx = $state<(typeof data.rows)[number] | null>(null);
 	let detailOpen = $state(false);
 
-	function openDetail(tx: (typeof data.rows)[number]) {
+	// Opened from a link badge: the sheet scrolls to its Links section.
+	let detailFocusLinks = $state(false);
+	// Rows on the other side of the link badge being hovered, tinted to show the relation.
+	let linkHighlight = $state<Set<string>>(new Set());
+
+	function openDetail(tx: (typeof data.rows)[number], focusLinks = false) {
 		detailTx = tx;
+		detailFocusLinks = focusLinks;
 		detailOpen = true;
 	}
 
@@ -417,6 +424,7 @@
 								<tr
 									class={cn(
 										'group border-b border-border transition-colors hover:bg-surface-sunken/60',
+										linkHighlight.has(tx.id) && 'bg-success-50 hover:bg-success-50',
 										isReview && 'border-l-2 border-l-warning-400',
 										isReverted && 'opacity-60'
 									)}
@@ -451,6 +459,15 @@
 														kind={isConversion ? 'conversion' : 'transfer'}
 														status={transferSettled ? 'settled' : 'candidate'}
 														onclick={() => (dialogTxId = tx.id)}
+													/>
+												{/if}
+												{#if tx.link}
+													<LinkHint
+														txId={tx.id}
+														amount={tx.amount}
+														link={tx.link}
+														onclick={() => openDetail(tx, true)}
+														onhighlight={(ids) => (linkHighlight = new Set(ids ?? []))}
 													/>
 												{/if}
 											</div>
@@ -552,6 +569,20 @@
 											struck={isReverted}
 											class="md:text-sm"
 										/>
+										{#if tx.link}
+											<!-- What it counts for once paybacks are netted (as in Insights). -->
+											<div
+												class="mt-0.5 flex items-baseline justify-end gap-1 text-[10px] whitespace-nowrap text-text-tertiary md:text-xs"
+											>
+												net
+												<Amount
+													value={tx.link.netEur}
+													size="xs"
+													class="text-[10px] md:text-xs"
+													colorize={Math.abs(tx.link.netEur) >= 0.005}
+												/>
+											</div>
+										{/if}
 										{#if tx.fee > 0}
 											<div
 												class="mt-0.5 truncate text-[10px] whitespace-nowrap text-text-tertiary md:text-xs"
@@ -650,6 +681,7 @@
 <TransactionDetailSheet
 	bind:open={detailOpen}
 	tx={detailTx}
+	focusLinks={detailFocusLinks}
 	costGroups={data.costGroups}
 	onlink={(id) => {
 		detailOpen = false;

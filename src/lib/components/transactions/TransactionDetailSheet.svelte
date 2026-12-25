@@ -26,9 +26,18 @@
 		onsaved?: () => void;
 		/** Open the reconcile dialog for this transaction (manual transfer/conversion link). */
 		onlink?: (txId: string) => void;
+		/** Scroll to the Links section once it has loaded (opened from a link badge). */
+		focusLinks?: boolean;
 	}
 
-	let { tx = null, open = $bindable(false), costGroups = [], onsaved, onlink }: Props = $props();
+	let {
+		tx = null,
+		open = $bindable(false),
+		costGroups = [],
+		onsaved,
+		onlink,
+		focusLinks = false
+	}: Props = $props();
 
 	let notes = $state('');
 	let isTransfer = $state(false);
@@ -342,7 +351,12 @@
 
 				<!-- Reimbursements and refunds (transaction links); not on transfer/conversion legs -->
 				{#if !tx.transferCounterpartId && !tx.isOpeningBalance && !tx.isConversionLeg}
-					<TransactionLinks txId={tx.id} amount={tx.amount} currency={tx.currency} />
+					<TransactionLinks
+						txId={tx.id}
+						amount={tx.amount}
+						currency={tx.currency}
+						focus={focusLinks}
+					/>
 				{/if}
 
 				<!-- Notes -->

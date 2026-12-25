@@ -21,7 +21,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { and, eq, inArray } from 'drizzle-orm';
 
-const { queryCategoryBreakdown, queryTransactionsForExport } =
+const { queryCategoryBreakdown, queryTransactionsForExport, queryTransactions } =
 	await import('../../src/lib/server/db/queries.js');
 const { createLink, deleteLink, listLinks, queryLinkCandidates } =
 	await import('../../src/lib/server/transaction-links.js');
@@ -306,6 +306,18 @@ try {
 		'gross −60, net −20',
 		close(view.grossEur, -60) && close(view.netEur, -20),
 		`${view.grossEur} → ${view.netEur}`
+	);
+	const page = await queryTransactions({ accessibleIds: [...accountIds], accountIds: [joint] });
+	const dinnerRow = page.rows.find((t) => t.id === dinner);
+	check('table: dinner carries 2 linked ids', dinnerRow?.link?.linkedIds.length === 2);
+	check(
+		'table: net −20, a third left to pay back',
+		close(dinnerRow?.link?.netEur, -20) && close(dinnerRow?.link?.share, 40 / 60),
+		JSON.stringify(dinnerRow?.link)
+	);
+	check(
+		'table: unlinked row has no link summary',
+		page.rows.find((t) => t.id === legA)?.link === null
 	);
 	const exported = await queryTransactionsForExport(accessibleIds, [joint]);
 	check(

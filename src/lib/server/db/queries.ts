@@ -420,6 +420,17 @@ export interface TxRow {
 	bankProfileId: string | null;
 	/** 'cash' accounts allow editing description/amount/date + delete (issue #68). */
 	accountType: 'bank' | 'cash';
+	/** Transaction links (paybacks/refunds) touching this row; null when it has none. */
+	link: TxLinkSummary | null;
+}
+
+export interface TxLinkSummary {
+	/** The rows on the other side of its links. */
+	linkedIds: string[];
+	/** What the row counts for in reports after netting (household EUR, same as Insights). */
+	netEur: number;
+	/** Share settled, 0–1: of an expense, how much came back; of a payback, how much is used. */
+	share: number;
 }
 
 export interface TxQueryResult {
@@ -632,7 +643,17 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				bankAccountId: transactions.bankAccountId,
 				accountName: bankAccounts.displayName,
 				bankProfileId: bankAccounts.bankProfileId,
-				accountType: bankAccounts.accountType
+				accountType: bankAccounts.accountType,
+				// Transaction links: the other side's ids, and the netted value (null without links).
+				linkedIds: sql<string[] | null>`(
+					SELECT array_agg(CASE WHEN l.from_tx_id = ${transactions.id} THEN l.to_tx_id ELSE l.from_tx_id END)
+					FROM "core"."transaction_links" l
+					WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+				)`,
+				linkNetEur: sql<string | null>`CASE WHEN EXISTS (
+					SELECT 1 FROM "core"."transaction_links" l
+					WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+				) THEN ${reportedEurSql(HOUSEHOLD)} END`
 			})
 			.from(transactions)
 			.leftJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -679,8 +700,9 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 						: counts.untagged;
 
 	return {
-		rows: rows.map((r) => ({
+		rows: rows.map(({ linkedIds, linkNetEur, ...r }) => ({
 			...r,
+			link: linkSummary(r.currency, r.amount, r.amountEur, linkedIds, linkNetEur),
 			amount: parseFloat(r.amount as string),
 			fee: parseFloat(r.fee as string),
 			tax: parseFloat(r.tax as string),
@@ -707,6 +729,23 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 		page,
 		limit
 	};
+}
+
+/** Builds a row's link summary from the query's raw columns; null when it has no links. */
+function linkSummary(
+	currency: string,
+	amount: string,
+	amountEur: string | null,
+	linkedIds: string[] | null,
+	linkNetEur: string | null
+): TxLinkSummary | null {
+	if (!linkedIds?.length || linkNetEur === null) return null;
+	const eur = currency === PRIMARY_CURRENCY ? parseFloat(amount) : parseFloat(amountEur ?? 'NaN');
+	const netEur = parseFloat(linkNetEur);
+	// Expense: received / cost. Payback: given / amount. Both are |eur − net| / |eur|.
+	const share =
+		Number.isFinite(eur) && eur !== 0 ? Math.min(1, Math.abs(eur - netEur) / Math.abs(eur)) : 0;
+	return { linkedIds, netEur, share };
 }
 
 // ---------------------------------------------------------------------------
