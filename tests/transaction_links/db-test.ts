@@ -21,7 +21,8 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { and, eq, inArray } from 'drizzle-orm';
 
-const { queryCategoryBreakdown } = await import('../../src/lib/server/db/queries.js');
+const { queryCategoryBreakdown, queryTransactionsForExport } =
+	await import('../../src/lib/server/db/queries.js');
 const { createLink, deleteLink, listLinks } =
 	await import('../../src/lib/server/transaction-links.js');
 
@@ -226,6 +227,12 @@ try {
 		close(view.grossEur, -60) && close(view.netEur, -20),
 		`${view.grossEur} → ${view.netEur}`
 	);
+	const exported = await queryTransactionsForExport(accessibleIds, [joint]);
+	check(
+		'export: linked dinner carries net −20',
+		close(exported.find((e) => e.id === dinner)?.netEur ?? undefined, -20)
+	);
+	check('export: unlinked row has no net', exported.find((e) => e.id === legA)?.netEur === null);
 	await deleteLink(view.links[0].id, dinner, accessibleIds);
 	check('after deleting one: −40', close(await net([joint], `${P}Dinner`), -40));
 } finally {

@@ -448,6 +448,8 @@ export interface ExportTxRow {
 	isTransfer: boolean; // transfer facet — emitted as the Type column, orthogonal to category
 	notes: string | null;
 	city: string | null;
+	/** What the row counts for in reports after its links (EUR), only when it has links. */
+	netEur: number | null;
 }
 
 /**
@@ -486,7 +488,12 @@ export async function queryTransactionsForExport(
 			costGroup: transactions.costGroup,
 			isTransfer: transactions.isTransfer,
 			notes: transactions.notes,
-			city: transactions.city
+			city: transactions.city,
+			// Household value: an export is the data itself, not one member's view of it.
+			netEur: sql<string | null>`CASE WHEN EXISTS (
+				SELECT 1 FROM "core"."transaction_links" l
+				WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+			) THEN ${reportedEurSql(HOUSEHOLD)} END`
 		})
 		.from(transactions)
 		.leftJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -497,7 +504,8 @@ export async function queryTransactionsForExport(
 
 	return rows.map((r) => ({
 		...r,
-		amount: parseFloat(r.amount as string)
+		amount: parseFloat(r.amount as string),
+		netEur: r.netEur === null ? null : parseFloat(r.netEur)
 	}));
 }
 
