@@ -9,6 +9,7 @@
 	import TransferPairDialog from '$lib/components/transfers/TransferPairDialog.svelte';
 	import ConversionAdvice from '$lib/components/transfers/ConversionAdvice.svelte';
 	import RecurringStreamCard from '$lib/components/transfers/RecurringStreamCard.svelte';
+	import DetectStreamsButton from '$lib/components/transfers/DetectStreamsButton.svelte';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { cn } from '$lib/utils';
 	import type { PageData } from './$types';
@@ -128,6 +129,7 @@
 			</div>
 
 			<div class="flex flex-wrap items-center gap-1.5">
+				<DetectStreamsButton />
 				{#each tabs as tab}
 					<button
 						onclick={() => setFilter(tab.key)}

@@ -356,7 +356,8 @@ Payslips used to vanish from income: Bankinter words them "TRANSF NOMIN /…", w
 - **Income wording wins** (`INCOME_DESCRIPTION_PATTERN` in `$lib/constants/income.ts`): an *inflow*
   reading like a payslip, tax refund, pension or benefit is never a transfer candidate, even if the
   bank's type column says so.
-- **Recurring streams**: after transfer detection, every import runs `refreshStreamSuggestions()` over
+- **Recurring streams**: after transfer detection, every import (and the on-demand "Find recurring
+  payments" button on /transfers, `POST /api/recurring-streams/detect`) runs `refreshStreamSuggestions()` over
   the workspace's unlinked inflows: same key (`streamKey()`: payer, else description without numbers),
   weekly/biweekly/monthly cadence, stable amount *at its current level* (a contribution that drops
   from 1,000 to 500 is still one stream). Suggestions appear on /transfers; the user files a stream as
