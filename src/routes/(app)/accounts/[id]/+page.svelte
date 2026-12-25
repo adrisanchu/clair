@@ -22,6 +22,8 @@
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { toast } from 'svelte-sonner';
+	import JointAccountCard from '$lib/components/accounts/JointAccountCard.svelte';
 	import type { PageData } from './$types';
 	import type { AccountVisibility } from '$lib/types';
 
@@ -100,12 +102,15 @@
 	async function setVisibility(v: AccountVisibility) {
 		if (v === data.account.visibility || visibilityUpdating) return;
 		visibilityUpdating = true;
-		await fetch(`/api/accounts/${data.account.id}`, {
+		const res = await fetch(`/api/accounts/${data.account.id}`, {
 			method: 'PATCH',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ visibility: v })
 		});
 		visibilityUpdating = false;
+		// e.g. a joint account must stay visible to its members
+		if (!res.ok)
+			toast.error((await res.json().catch(() => null))?.message ?? 'Could not change sharing');
 		await invalidateAll();
 	}
 
@@ -476,6 +481,18 @@
 				</p>
 			</Card.Content>
 		</Card.Root>
+	{/if}
+
+	<!-- Joint account: whose money it is (only meaningful with someone else in the workspace) -->
+	{#if data.workspaceUsers.length > 1 && (data.isOwner || data.members.some((m) => m.userId === data.currentUserId))}
+		<JointAccountCard
+			accountId={data.account.id}
+			ownerUserId={data.account.ownerUserId}
+			currentUserId={data.currentUserId}
+			members={data.members}
+			workspaceUsers={data.workspaceUsers}
+			editable={data.isOwner}
+		/>
 	{/if}
 
 	<!-- Danger zone (owner only) -->

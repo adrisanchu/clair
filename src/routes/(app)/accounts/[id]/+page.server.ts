@@ -4,6 +4,7 @@ import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
 import {
 	authUser,
+	bankAccountMembers,
 	bankAccounts,
 	categories,
 	costGroups,
@@ -69,6 +70,19 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		queryNetInvested([params.id])
 	]);
 
+	// Joint account: whose money it is (members + shares) and who could be added.
+	const [members, workspaceUsers] = await Promise.all([
+		db
+			.select({ userId: bankAccountMembers.userId, share: bankAccountMembers.share })
+			.from(bankAccountMembers)
+			.where(eq(bankAccountMembers.bankAccountId, params.id)),
+		db
+			.select({ id: authUser.id, name: authUser.name })
+			.from(authUser)
+			.where(eq(authUser.workspaceId, account.workspaceId))
+			.orderBy(asc(authUser.name))
+	]);
+
 	return {
 		account: {
 			...account,
@@ -96,6 +110,12 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		})),
 		isOwner,
 		partner: partner ?? null,
+		members: members.map((m) => ({
+			userId: m.userId,
+			share: m.share === null ? null : parseFloat(m.share)
+		})),
+		workspaceUsers,
+		currentUserId: locals.user.id,
 		categories: cats,
 		costGroups: groups
 	};

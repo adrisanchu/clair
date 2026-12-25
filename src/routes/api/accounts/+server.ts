@@ -2,7 +2,12 @@ import { error, json } from '@sveltejs/kit';
 import { and, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { bankAccounts, csvUploads, transactions } from '$lib/server/db/schema.js';
+import {
+	bankAccounts,
+	csvUploads,
+	transactions,
+	bankAccountMembers
+} from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { getAllProfiles } from '$lib/server/parsers/index.js';
 
@@ -64,7 +69,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user.workspaceId) throw error(403, 'No workspace — run the seed script first');
 
 	const body = await request.json();
-	const { displayName, accountType = 'bank', bankProfileId, ibanLast4, currency = PRIMARY_CURRENCY } = body;
+	const {
+		displayName,
+		accountType = 'bank',
+		bankProfileId,
+		ibanLast4,
+		currency = PRIMARY_CURRENCY
+	} = body;
 
 	if (!displayName?.trim()) throw error(400, 'displayName is required');
 	if (accountType !== 'bank' && accountType !== 'cash')
@@ -87,6 +98,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				status: 'no_data'
 			})
 			.returning();
+		await addOwnerMember(account.id, locals.user.id);
 
 		return json(account, { status: 201 });
 	}
@@ -113,6 +125,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			status: 'no_data'
 		})
 		.returning();
+	await addOwnerMember(account.id, locals.user.id);
 
 	return json(account, { status: 201 });
 };
+
+/** A new account starts as 100% its owner's: one member, equal split. */
+async function addOwnerMember(bankAccountId: string, userId: string): Promise<void> {
+	await db.insert(bankAccountMembers).values({ bankAccountId, userId, share: null });
+}

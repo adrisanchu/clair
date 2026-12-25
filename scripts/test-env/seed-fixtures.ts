@@ -123,10 +123,7 @@ const COST_GROUPS: CostGroupSpec[] = [
 	{
 		name: 'Vietnam trip 2025',
 		color: '#f97316',
-		rules: [
-			{ account: 'Revolut (VND)' },
-			{ account: 'Rev', from: '2025-08-28', to: '2025-09-06' }
-		]
+		rules: [{ account: 'Revolut (VND)' }, { account: 'Rev', from: '2025-08-28', to: '2025-09-06' }]
 	},
 	{ name: 'Stockholm 2026', color: '#2563eb', rules: [{ account: 'Revolut (SEK)' }] },
 	{ name: 'Japan 2026', color: '#dc2626', rules: [{ account: 'Revolut (JPY)' }] },
@@ -146,7 +143,9 @@ const args = Object.fromEntries(
 );
 const baseUrl = args['base-url'];
 if (!baseUrl) {
-	console.error('Usage: npx tsx scripts/test-env/seed-fixtures.ts --base-url=http://localhost:5199');
+	console.error(
+		'Usage: npx tsx scripts/test-env/seed-fixtures.ts --base-url=http://localhost:5199'
+	);
 	process.exit(1);
 }
 if (!['localhost', '127.0.0.1'].includes(new URL(baseUrl).hostname)) {
@@ -187,7 +186,8 @@ async function createAccount(spec: AccountSpec): Promise<string> {
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)
 	});
-	if (!res.ok) throw new Error(`create "${spec.displayName}" failed: ${res.status} ${await res.text()}`);
+	if (!res.ok)
+		throw new Error(`create "${spec.displayName}" failed: ${res.status} ${await res.text()}`);
 	return ((await res.json()) as { id: string }).id;
 }
 
@@ -256,12 +256,16 @@ for (const group of COST_GROUPS) {
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ name: group.name, color: group.color })
 	});
-	if (!created.ok) throw new Error(`create cost group "${group.name}" failed: ${created.status} ${await created.text()}`);
+	if (!created.ok)
+		throw new Error(
+			`create cost group "${group.name}" failed: ${created.status} ${await created.text()}`
+		);
 
 	let assigned = 0;
 	for (const rule of group.rules) {
 		const accountId = accountIds.get(rule.account);
-		if (!accountId) throw new Error(`cost group "${group.name}": unknown account "${rule.account}"`);
+		if (!accountId)
+			throw new Error(`cost group "${group.name}": unknown account "${rule.account}"`);
 		const rows = (await listAccountTransactions(accountId)).filter((r) => {
 			const day = r.accountingDate.slice(0, 10);
 			return (
@@ -282,4 +286,28 @@ for (const group of COST_GROUPS) {
 		}
 	}
 	console.log(`      ✓ ${group.name} — ${assigned} transaction(s)`);
+}
+
+// ── Joint account ────────────────────────────────────────────────────────────
+// Makes one account joint with the seeded partner (equal split), through the real API, so
+// `npm run dev:test` shows the Me / Household lens and the "Whose money" card on real rows.
+const JOINT_ACCOUNT = 'Caixa';
+const partnerId = args['joint-with'];
+if (partnerId) {
+	const session = (await (await api('/api/auth/get-session')).json()) as { user: { id: string } };
+	const accountId = accountIds.get(JOINT_ACCOUNT);
+	if (!accountId) throw new Error(`joint account: unknown account "${JOINT_ACCOUNT}"`);
+	const res = await api(`/api/accounts/${accountId}/members`, {
+		method: 'PUT',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			members: [
+				{ userId: session.user.id, share: null },
+				{ userId: partnerId, share: null }
+			]
+		})
+	});
+	if (!res.ok)
+		throw new Error(`make "${JOINT_ACCOUNT}" joint failed: ${res.status} ${await res.text()}`);
+	console.log(`  ▸ ${JOINT_ACCOUNT} is a joint account (50/50 with the partner)`);
 }

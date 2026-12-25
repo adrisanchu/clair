@@ -16,8 +16,17 @@
 		status?: 'settled' | 'candidate';
 		/** Click handler — opens the pairing dialog. When omitted the badge is inert. */
 		onclick?: () => void;
+		/**
+		 * Called with true while the badge is hovered or focused, false when it isn't, so the page
+		 * can tint the counterpart row. Only for a settled pair: a candidate has no counterpart yet.
+		 */
+		onhighlight?: (on: boolean) => void;
 	}
-	let { kind = 'transfer', status = 'settled', onclick }: Props = $props();
+	let { kind = 'transfer', status = 'settled', onclick, onhighlight }: Props = $props();
+
+	const highlight = (on: boolean) => {
+		if (status === 'settled') onhighlight?.(on);
+	};
 
 	// Detect touch devices after mount to avoid SSR hydration mismatches.
 	let isTouch = $state(false);
@@ -62,8 +71,14 @@
 {:else}
 	<!-- Desktop: hover shows the tooltip, click opens the dialog. -->
 	<HoverCard.Root>
-		<HoverCard.Trigger class={triggerClass} aria-label={label} onclick={handle}
-			>{glyph}</HoverCard.Trigger
+		<HoverCard.Trigger
+			class={triggerClass}
+			aria-label={label}
+			onclick={handle}
+			onmouseenter={() => highlight(true)}
+			onmouseleave={() => highlight(false)}
+			onfocus={() => highlight(true)}
+			onblur={() => highlight(false)}>{glyph}</HoverCard.Trigger
 		>
 		<HoverCard.Content class="max-w-56 text-xs text-text-secondary">{label}</HoverCard.Content>
 	</HoverCard.Root>

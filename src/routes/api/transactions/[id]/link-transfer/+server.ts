@@ -39,11 +39,12 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (!ids.every((id) => accessibleIds.includes(id))) throw error(403, 'Forbidden');
 
 	// A transfer moves money BETWEEN accounts. Two rows in the same account are not a
-	// transfer — that's a cost group (e.g. an expense partly reimbursed into the same card).
+	// transfer — that's a payback (e.g. an expense partly reimbursed into the same card), which
+	// is a transaction link (POST /api/transactions/[id]/links).
 	if (source.bankAccountId === counterpart.bankAccountId) {
 		throw error(
 			400,
-			'Both transactions are in the same account — link them as a cost group, not a transfer'
+			'Both transactions are in the same account — link them as a payback from the transaction details, not as a transfer'
 		);
 	}
 

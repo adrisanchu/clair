@@ -162,7 +162,7 @@ async function destroy(name: string, confirmed: boolean) {
 	const before = await countOutside(ws, userIds);
 	await sql.begin(async (tx) => {
 		if (ws) {
-			// Cascades: transactions, csv_uploads, currency_conversions (by account), transaction_overrides.
+			// Cascades: transactions, csv_uploads, currency_conversions (by account).
 			await tx`DELETE FROM core.bank_accounts WHERE workspace_id = ${ws}`;
 			await tx`DELETE FROM core.currency_conversions WHERE workspace_id = ${ws}`;
 			await tx`DELETE FROM core.categories WHERE workspace_id = ${ws}`;
@@ -171,7 +171,6 @@ async function destroy(name: string, confirmed: boolean) {
 			await tx`DELETE FROM core.invites WHERE workspace_id = ${ws}`;
 			await tx`DELETE FROM core.workspaces WHERE id = ${ws}`;
 		}
-		await tx`DELETE FROM core.transaction_overrides WHERE user_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.session WHERE user_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.account WHERE user_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.verification WHERE identifier LIKE ${'%' + SANDBOX_DOMAIN + '%'}`;
@@ -219,7 +218,6 @@ async function countOutside(ws: string | null, userIds: string[], q: Sql = sql) 
 		  (SELECT count(*) FROM core.bank_accounts WHERE workspace_id <> ${w})::int AS bank_accounts,
 		  (SELECT count(*) FROM core.transactions t JOIN core.bank_accounts b ON b.id = t.bank_account_id
 		     WHERE b.workspace_id <> ${w})::int AS transactions,
-		  (SELECT count(*) FROM core.categories WHERE workspace_id <> ${w})::int AS categories,
-		  (SELECT count(*) FROM core.transaction_overrides WHERE user_id NOT IN ${q(userIds)})::int AS overrides`;
+		  (SELECT count(*) FROM core.categories WHERE workspace_id <> ${w})::int AS categories`;
 	return r;
 }

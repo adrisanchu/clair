@@ -8,7 +8,8 @@
  *     --password=yourpassword \
  *     --workspaceId=<id from seed-owner output>
  *
- * The workspaceId is printed when running seed-owner.ts.
+ * The workspaceId is printed when running seed-owner.ts. Instead of it, --workspace-of=<email>
+ * joins the workspace of an existing user (used by the test env: scripts/test-env/reset.sh).
  * You can also find it in Drizzle Studio: npm run db:studio
  */
 
@@ -47,11 +48,11 @@ const args = Object.fromEntries(
 const email = args['email'];
 const name = args['name'];
 const password = args['password'];
-const workspaceId = args['workspaceId'];
+const workspaceOf = args['workspace-of'];
 
-if (!email || !name || !password || !workspaceId) {
+if (!email || !name || !password || (!args['workspaceId'] && !workspaceOf)) {
 	console.error(
-		'Usage: npx tsx scripts/seed-member.ts --email=... --name=... --password=... --workspaceId=...'
+		'Usage: npx tsx scripts/seed-member.ts --email=... --name=... --password=... (--workspaceId=... | --workspace-of=<email>)'
 	);
 	process.exit(1);
 }
@@ -61,6 +62,16 @@ const client = postgres(DATABASE_URL);
 const { authUser, authSession, authAccount, authVerification, workspaces } =
 	await import('../src/lib/server/db/schema.js');
 const db = drizzle(client, { schema: { authUser, workspaces } });
+
+let workspaceId: string = args['workspaceId'];
+if (!workspaceId) {
+	const other = await db.query.authUser.findFirst({ where: eq(authUser.email, workspaceOf) });
+	if (!other?.workspaceId) {
+		console.error(`Error: no user "${workspaceOf}" with a workspace.`);
+		process.exit(1);
+	}
+	workspaceId = other.workspaceId;
+}
 
 // Verify the workspace exists
 const workspace = await db.query.workspaces.findFirst({ where: eq(workspaces.id, workspaceId) });

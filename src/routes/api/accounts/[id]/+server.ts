@@ -1,8 +1,8 @@
 import { error, json } from '@sveltejs/kit';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { bankAccounts } from '$lib/server/db/schema.js';
+import { bankAccountMembers, bankAccounts } from '$lib/server/db/schema.js';
 
 async function getOwnedAccount(accountId: string, userId: string) {
 	const account = await db.query.bankAccounts.findFirst({
@@ -40,6 +40,21 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (visibility !== undefined && !VALID_VISIBILITY.has(visibility))
 		throw error(400, 'visibility must be private | stats_only | full');
 
+	// A joint account's other members need to see its transactions: it stays 'full'.
+	if (visibility && visibility !== 'full') {
+		const others = await db
+			.select({ userId: bankAccountMembers.userId })
+			.from(bankAccountMembers)
+			.where(
+				and(
+					eq(bankAccountMembers.bankAccountId, params.id),
+					ne(bankAccountMembers.userId, account.ownerUserId)
+				)
+			);
+		if (others.length > 0)
+			throw error(400, 'A joint account stays visible to its members. Remove them first.');
+	}
+
 	const patch: Record<string, unknown> = {};
 	if (displayName) patch.displayName = displayName.trim();
 	if (visibility) patch.visibility = visibility;
@@ -62,7 +77,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 // ─── DELETE /api/accounts/[id] ────────────────────────────────────────────────
 // Hard-delete an account and all its data. Owner only.
 // Postgres ON DELETE CASCADE handles the rest:
-//   bankAccounts → csvUploads, transactions → transactionOverrides
+//   bankAccounts → csvUploads, transactions
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');

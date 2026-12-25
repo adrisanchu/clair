@@ -44,7 +44,8 @@ const rows = [
 		costGroup: 'Copenhagen trip', // cross-cutting cost bucket
 		isTransfer: false,
 		notes: 'CPH Day 1',
-		city: 'Copenhagen'
+		city: 'Copenhagen',
+		netEur: -6.25 // a friend paid back half
 	},
 	{
 		id: 'tx-0002',
@@ -59,7 +60,8 @@ const rows = [
 		costGroup: null,
 		isTransfer: false,
 		notes: null,
-		city: null
+		city: null,
+		netEur: null
 	},
 	{
 		// #43: a transfer row that carries a category — the category must stay in the
@@ -78,7 +80,8 @@ const rows = [
 		costGroup: null,
 		isTransfer: true,
 		notes: null,
-		city: null
+		city: null,
+		netEur: null
 	}
 ];
 
@@ -104,6 +107,9 @@ assert('amount is dot-decimal', lines[1].includes(',-12.5,'), `got: ${lines[1]}`
 assert('effective category uses user override', lines[1].includes(',Coffee,'), `got: ${lines[1]}`);
 assert('Cost Group column present in header', EXPORT_HEADERS.includes('Cost Group'));
 assert('Type column present in header', EXPORT_HEADERS.includes('Type'));
+assert('Net (EUR) column present in header', EXPORT_HEADERS.includes('Net (EUR)'));
+assert('linked row carries its net', lines[1].endsWith(',-6.25'), lines[1]);
+assert('unlinked row leaves Net empty', lines[2].endsWith(','), lines[2]);
 assert(
 	'cost group emitted after category',
 	lines[1].includes(',Coffee,Copenhagen trip,'),
@@ -167,17 +173,33 @@ assert(
 assert('row 0 notes round-trips', r0?.notes === 'CPH Day 1', `got: ${r0?.notes}`);
 assert('row 0 city round-trips', r0?.city === 'Copenhagen', `got: ${r0?.city}`);
 assert('row 0 internal id round-trips', r0?.internalId === 'tx-0001', `got: ${r0?.internalId}`);
-assert('row 1 internal id round-trips', result.rows[1]?.internalId === 'tx-0002', `got: ${result.rows[1]?.internalId}`);
+assert(
+	'row 1 internal id round-trips',
+	result.rows[1]?.internalId === 'tx-0002',
+	`got: ${result.rows[1]?.internalId}`
+);
 
 // #43: the transfer row's category survives the round-trip, and the Type column is
 // inert — the adaptive parser's empty transferTypes never flip isTransferCandidate.
 const r2 = result.rows[2];
 assert('transfer row category round-trips', r2?.category === 'Savings', `got: ${r2?.category}`);
-assert('transfer row internal id round-trips', r2?.internalId === 'tx-0003', `got: ${r2?.internalId}`);
+assert(
+	'transfer row internal id round-trips',
+	r2?.internalId === 'tx-0003',
+	`got: ${r2?.internalId}`
+);
 assert(
 	'Type column is informational — does not flag a transfer candidate on re-import',
 	r2?.isTransferCandidate === false,
 	`got: ${r2?.isTransferCandidate}`
+);
+
+// Net (EUR) is export-only: the adaptive parser must not map it to anything (above all not the
+// amount: the detector matches headers by substring, and 'net amount' is an amount synonym).
+assert(
+	'Net (EUR) is ignored on re-import',
+	!result.columnMappings.some((m) => m.csvHeader === 'Net (EUR)'),
+	result.columnMappings.map((m) => `${m.csvHeader}→${m.field}`).join(', ')
 );
 
 console.log(`\n  Parsed ${result.rows.length} rows, skipped ${result.skippedCount}`);

@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { categories, costGroups } from '$lib/server/db/schema.js';
+import { categories, costGroups, workspaces } from '$lib/server/db/schema.js';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) error(401);
@@ -10,7 +10,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const workspaceId = locals.user.workspaceId;
 
-	const [rows, costGroupRows] = await Promise.all([
+	const [rows, costGroupRows, workspace] = await Promise.all([
 		db
 			.select()
 			.from(categories)
@@ -25,12 +25,17 @@ export const load: PageServerLoad = async ({ locals }) => {
 			.select()
 			.from(costGroups)
 			.where(eq(costGroups.workspaceId, workspaceId))
-			.orderBy(asc(costGroups.sortOrder), asc(costGroups.name))
+			.orderBy(asc(costGroups.sortOrder), asc(costGroups.name)),
+		db.query.workspaces.findFirst({
+			where: eq(workspaces.id, workspaceId),
+			columns: { linkToleranceEur: true }
+		})
 	]);
 
 	return {
 		categories: rows,
 		costGroups: costGroupRows,
+		linkToleranceEur: parseFloat(workspace?.linkToleranceEur ?? '1'),
 		isOwner: locals.user.role === 'owner'
 	};
 };

@@ -139,6 +139,10 @@ done
 # Seed a test user
 DATABASE_URL="postgres://root:mysecretpassword@localhost:5433/local" \
   npx tsx scripts/seed-owner.ts --email=test@test.com --name="Test" --password=test1234
+
+# Optional: a second workspace member (joint accounts, Me / Household lens)
+DATABASE_URL="postgres://root:mysecretpassword@localhost:5433/local" \
+  npx tsx scripts/seed-member.ts --email=partner@test.com --name="Partner" --password=test1234 --workspace-of=test@test.com
 ```
 
 ### Tear down test (without affecting dev)

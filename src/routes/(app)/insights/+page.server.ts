@@ -2,11 +2,12 @@ import { error } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { categories, costGroups } from '$lib/server/db/schema.js';
+import { authUser, categories, costGroups } from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import {
 	queryCategoryBreakdown,
 	queryBreakdownTimeSeries,
+	type Lens,
 	type Granularity
 } from '$lib/server/db/queries.js';
 import {
@@ -24,6 +25,7 @@ import {
 
 const GRANULARITIES: Granularity[] = ['week', 'month', 'quarter'];
 type Dimension = 'category' | 'costGroup';
+type LensKey = 'me' | 'household';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.user) error(401);
@@ -42,6 +44,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		url.searchParams.get('dim') === 'costGroup' ? 'costGroup' : 'category';
 	const seriesParam = url.searchParams.get('series');
 	const cgParam = url.searchParams.get('cg');
+	// Me = weighted by my share of each row (joint accounts); Household = every accessible account.
+	const lensKey: LensKey = url.searchParams.get('lens') === 'household' ? 'household' : 'me';
+	const lens: Lens =
+		lensKey === 'me' ? { kind: 'me', userId: locals.user.id } : { kind: 'household' };
 
 	const start = rangeStart(range);
 
@@ -77,14 +83,22 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	// ── Aggregations (parallel) ────────────────────────────────────────────────
 	const [donutSums, tsRows, cgSums, allTimeCategoryRows] = await Promise.all([
-		queryCategoryBreakdown(accessibleIds, { start }),
-		queryBreakdownTimeSeries(accessibleIds, dimension, granularity, { start }),
+		queryCategoryBreakdown(accessibleIds, { start, lens }),
+		queryBreakdownTimeSeries(accessibleIds, dimension, granularity, { start }, lens),
 		selectedCg
-			? queryCategoryBreakdown(accessibleIds, { start, costGroup: selectedCg })
+			? queryCategoryBreakdown(accessibleIds, { start, costGroup: selectedCg, lens })
 			: Promise.resolve([]),
 		// Unbounded: the investments view shows running totals, so it needs pre-window history.
-		queryBreakdownTimeSeries(accessibleIds, 'category', granularity)
+		queryBreakdownTimeSeries(accessibleIds, 'category', granularity, {}, lens)
 	]);
+
+	// The lens only matters when someone else shares the workspace.
+	const [{ members }] = workspaceId
+		? await db
+				.select({ members: sql<number>`count(*)::int` })
+				.from(authUser)
+				.where(eq(authUser.workspaceId, workspaceId))
+		: [{ members: 1 }];
 
 	// ── Transforms → final render shapes ───────────────────────────────────────
 	const donut = buildCategoryBreakdown(donutSums, catLite);
@@ -108,6 +122,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	);
 
 	return {
+		lens: lensKey,
+		showLens: members > 1,
 		range,
 		granularity,
 		dimension,

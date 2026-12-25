@@ -180,16 +180,91 @@ export interface InsightsWindow {
 }
 
 /**
+ * Whose view a report takes. `household`: every accessible account at face value (the workspace's
+ * money). `me`: each row weighted by the user's share of it (joint accounts, per-transaction
+ * shares), so a partner's account that is merely visible counts for nothing.
+ */
+export type Lens = { kind: 'household' } | { kind: 'me'; userId: string };
+export const HOUSEHOLD: Lens = { kind: 'household' };
+
+/**
+ * A user's share of the current `transactions` row — the SQL twin of `effectiveShare()` in
+ * $lib/shares.ts: the transaction's own shares (that user's, else 0), else the account's members
+ * (explicit share, or 1/n), a non-member 0, else 100% the owner's when the account has no members.
+ */
+export function effectiveShareSql(userId: string) {
+	return sql<string>`(CASE
+		WHEN EXISTS (SELECT 1 FROM "core"."transaction_shares" ts WHERE ts.transaction_id = ${transactions.id})
+			THEN COALESCE((SELECT ts.share FROM "core"."transaction_shares" ts
+			               WHERE ts.transaction_id = ${transactions.id} AND ts.user_id = ${userId}), 0)
+		WHEN EXISTS (SELECT 1 FROM "core"."bank_account_members" m WHERE m.bank_account_id = ${transactions.bankAccountId})
+			THEN COALESCE((SELECT COALESCE(m.share, 1.0 / (SELECT count(*) FROM "core"."bank_account_members" m2
+			                                              WHERE m2.bank_account_id = m.bank_account_id))
+			               FROM "core"."bank_account_members" m
+			               WHERE m.bank_account_id = ${transactions.bankAccountId} AND m.user_id = ${userId}), 0)
+		WHEN (SELECT ba.owner_user_id FROM "core"."bank_accounts" ba WHERE ba.id = ${transactions.bankAccountId}) = ${userId}
+			THEN 1
+		ELSE 0
+	END)::numeric`;
+}
+
+/** A row's EUR value at face value: `amount` when already EUR, else the converted `amountEur`. */
+const rowEurSql = sql<string>`(CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN ${transactions.amount}::numeric ELSE ${transactions.amountEur}::numeric END)`;
+
+/**
+ * EUR the current row gains or loses through transaction links — the SQL twin of `netEur()` in
+ * $lib/links.ts: + every allocation it received as an outflow (valued at the paying row's own EUR
+ * rate), − every allocation it gave as an inflow. 0 for a row without links.
+ */
+export const linkNettingSql = sql<string>`(
+	COALESCE((
+		SELECT SUM(COALESCE(l.amount, f.amount) *
+		           CASE WHEN f.currency = ${PRIMARY_CURRENCY} THEN 1 ELSE f.amount_eur / NULLIF(f.amount, 0) END)
+		FROM "core"."transaction_links" l
+		JOIN "core"."transactions" f ON f.id = l.from_tx_id
+		WHERE l.to_tx_id = ${transactions.id}
+	), 0)
+	- COALESCE((
+		SELECT SUM(COALESCE(l.amount, ${transactions.amount}::numeric))
+		FROM "core"."transaction_links" l
+		WHERE l.from_tx_id = ${transactions.id}
+	), 0) * CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN 1
+	             ELSE ${transactions.amountEur}::numeric / NULLIF(${transactions.amount}::numeric, 0) END
+)`;
+
+/**
+ * The EUR value a report counts for the current row under a lens: its face value, netted by its
+ * transaction links (an expense paid back counts at what it really cost), then weighted by the
+ * user's share in the Me lens. One place for every spending and income aggregation, so the views
+ * can't disagree. Balances never use it: they read `amount`.
+ */
+export function reportedEurSql(lens: Lens = HOUSEHOLD) {
+	const net = sql<string>`(${rowEurSql} + ${linkNettingSql})`;
+	return lens.kind === 'me' ? sql<string>`(${net} * ${effectiveShareSql(lens.userId)})` : net;
+}
+
+/** Signed EUR sum of `reportedEurSql` over the grouped rows. */
+function reportedSumSql(lens: Lens = HOUSEHOLD) {
+	return sql<string>`SUM(${reportedEurSql(lens)})`;
+}
+
+/**
  * Standard reporting predicate shared by every insights aggregation: only posted,
  * non-transfer, non-opening-balance rows on accessible accounts, within the window.
  */
-function insightsFilters(accessibleIds: string[], window: InsightsWindow = {}) {
+function insightsFilters(
+	accessibleIds: string[],
+	window: InsightsWindow = {},
+	lens: Lens = HOUSEHOLD
+) {
 	const clauses = [
 		inArray(transactions.bankAccountId, accessibleIds),
 		...excludeMovements,
 		eq(transactions.isOpeningBalance, false),
 		eq(transactions.status, 'posted')
 	];
+	// Rows that are none of the user's money drop out rather than counting as 0.
+	if (lens.kind === 'me') clauses.push(sql`${effectiveShareSql(lens.userId)} > 0`);
 	if (window.start) clauses.push(gte(transactions.accountingDate, window.start));
 	if (window.end) clauses.push(lte(transactions.accountingDate, window.end));
 	return and(...clauses);
@@ -238,15 +313,14 @@ export async function queryNetInvested(accountIds: string[]): Promise<Map<string
 
 export async function queryCategoryBreakdown(
 	accessibleIds: string[],
-	opts: InsightsWindow & { costGroup?: string } = {}
+	opts: InsightsWindow & { costGroup?: string; lens?: Lens } = {}
 ): Promise<BreakdownSum[]> {
 	if (accessibleIds.length === 0) return [];
-	const where = opts.costGroup
-		? and(insightsFilters(accessibleIds, opts), eq(transactions.costGroup, opts.costGroup))
-		: insightsFilters(accessibleIds, opts);
+	const filters = insightsFilters(accessibleIds, opts, opts.lens);
+	const where = opts.costGroup ? and(filters, eq(transactions.costGroup, opts.costGroup)) : filters;
 
 	const rows = await db
-		.select({ label: effectiveCategorySql, net: eurSumSql })
+		.select({ label: effectiveCategorySql, net: reportedSumSql(opts.lens) })
 		.from(transactions)
 		.where(where)
 		.groupBy(effectiveCategorySql);
@@ -263,7 +337,8 @@ export async function queryBreakdownTimeSeries(
 	accessibleIds: string[],
 	dimension: 'category' | 'costGroup',
 	granularity: Granularity = 'month',
-	window: InsightsWindow = {}
+	window: InsightsWindow = {},
+	lens: Lens = HOUSEHOLD
 ): Promise<BreakdownTimeSum[]> {
 	if (accessibleIds.length === 0) return [];
 
@@ -273,9 +348,9 @@ export async function queryBreakdownTimeSeries(
 	const labelExpr = dimension === 'costGroup' ? transactions.costGroup : effectiveCategorySql;
 
 	const rows = await db
-		.select({ bucket: bucketExpr, label: labelExpr, net: eurSumSql })
+		.select({ bucket: bucketExpr, label: labelExpr, net: reportedSumSql(lens) })
 		.from(transactions)
-		.where(insightsFilters(accessibleIds, window))
+		.where(insightsFilters(accessibleIds, window, lens))
 		.groupBy(bucketExpr, labelExpr)
 		.orderBy(bucketExpr);
 
@@ -327,6 +402,8 @@ export interface TxRow {
 	/** True when this row is an actual leg of a currency conversion (EUR or foreign side).
 	 * Authoritative — unlike `conversionId`, which on foreign rows only marks the rate source. */
 	isConversionLeg: boolean;
+	/** The other leg of its currency conversion (set on both legs), else null. */
+	conversionCounterpartId: string | null;
 	status: 'pending' | 'posted' | 'review' | 'reverted';
 	isTransfer: boolean;
 	transferCounterpartId: string | null;
@@ -345,6 +422,17 @@ export interface TxRow {
 	bankProfileId: string | null;
 	/** 'cash' accounts allow editing description/amount/date + delete (issue #68). */
 	accountType: 'bank' | 'cash';
+	/** Transaction links (paybacks/refunds) touching this row; null when it has none. */
+	link: TxLinkSummary | null;
+}
+
+export interface TxLinkSummary {
+	/** The rows on the other side of its links. */
+	linkedIds: string[];
+	/** What the row counts for in reports after netting (household EUR, same as Insights). */
+	netEur: number;
+	/** Share settled, 0–1: of an expense, how much came back; of a payback, how much is used. */
+	share: number;
 }
 
 export interface TxQueryResult {
@@ -373,6 +461,8 @@ export interface ExportTxRow {
 	isTransfer: boolean; // transfer facet — emitted as the Type column, orthogonal to category
 	notes: string | null;
 	city: string | null;
+	/** What the row counts for in reports after its links (EUR), only when it has links. */
+	netEur: number | null;
 }
 
 /**
@@ -411,7 +501,12 @@ export async function queryTransactionsForExport(
 			costGroup: transactions.costGroup,
 			isTransfer: transactions.isTransfer,
 			notes: transactions.notes,
-			city: transactions.city
+			city: transactions.city,
+			// Household value: an export is the data itself, not one member's view of it.
+			netEur: sql<string | null>`CASE WHEN EXISTS (
+				SELECT 1 FROM "core"."transaction_links" l
+				WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+			) THEN ${reportedEurSql(HOUSEHOLD)} END`
 		})
 		.from(transactions)
 		.leftJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -422,7 +517,8 @@ export async function queryTransactionsForExport(
 
 	return rows.map((r) => ({
 		...r,
-		amount: parseFloat(r.amount as string)
+		amount: parseFloat(r.amount as string),
+		netEur: r.netEur === null ? null : parseFloat(r.netEur)
 	}));
 }
 
@@ -534,6 +630,7 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				conversionId: transactions.conversionId,
 				// Authoritative conversion-leg signal: the symmetric self-link, set on both legs.
 				isConversionLeg: sql<boolean>`${transactions.conversionCounterpartId} IS NOT NULL`,
+				conversionCounterpartId: transactions.conversionCounterpartId,
 				status: transactions.status,
 				isTransfer: transactions.isTransfer,
 				transferCounterpartId: transactions.transferCounterpartId,
@@ -549,7 +646,17 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				bankAccountId: transactions.bankAccountId,
 				accountName: bankAccounts.displayName,
 				bankProfileId: bankAccounts.bankProfileId,
-				accountType: bankAccounts.accountType
+				accountType: bankAccounts.accountType,
+				// Transaction links: the other side's ids, and the netted value (null without links).
+				linkedIds: sql<string[] | null>`(
+					SELECT array_agg(CASE WHEN l.from_tx_id = ${transactions.id} THEN l.to_tx_id ELSE l.from_tx_id END)
+					FROM "core"."transaction_links" l
+					WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+				)`,
+				linkNetEur: sql<string | null>`CASE WHEN EXISTS (
+					SELECT 1 FROM "core"."transaction_links" l
+					WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id}
+				) THEN ${reportedEurSql(HOUSEHOLD)} END`
 			})
 			.from(transactions)
 			.leftJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
@@ -596,8 +703,9 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 						: counts.untagged;
 
 	return {
-		rows: rows.map((r) => ({
+		rows: rows.map(({ linkedIds, linkNetEur, ...r }) => ({
 			...r,
+			link: linkSummary(r.currency, r.amount, r.amountEur, linkedIds, linkNetEur),
 			amount: parseFloat(r.amount as string),
 			fee: parseFloat(r.fee as string),
 			tax: parseFloat(r.tax as string),
@@ -624,6 +732,23 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 		page,
 		limit
 	};
+}
+
+/** Builds a row's link summary from the query's raw columns; null when it has no links. */
+function linkSummary(
+	currency: string,
+	amount: string,
+	amountEur: string | null,
+	linkedIds: string[] | null,
+	linkNetEur: string | null
+): TxLinkSummary | null {
+	if (!linkedIds?.length || linkNetEur === null) return null;
+	const eur = currency === PRIMARY_CURRENCY ? parseFloat(amount) : parseFloat(amountEur ?? 'NaN');
+	const netEur = parseFloat(linkNetEur);
+	// Expense: received / cost. Payback: given / amount. Both are |eur − net| / |eur|.
+	const share =
+		Number.isFinite(eur) && eur !== 0 ? Math.min(1, Math.abs(eur - netEur) / Math.abs(eur)) : 0;
+	return { linkedIds, netEur, share };
 }
 
 // ---------------------------------------------------------------------------

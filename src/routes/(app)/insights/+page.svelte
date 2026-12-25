@@ -11,6 +11,7 @@
 	import CostGroupBreakdownList from '$lib/components/insights/CostGroupBreakdownList.svelte';
 	import DimensionToggle from '$lib/components/insights/DimensionToggle.svelte';
 	import RangeSelector from '$lib/components/insights/RangeSelector.svelte';
+	import LensToggle from '$lib/components/insights/LensToggle.svelte';
 	import Amount from '$lib/components/Amount.svelte';
 	import { INVESTMENT_SERIES, type RangeKey } from '$lib/insights.js';
 	import type { Granularity } from '$lib/server/db/queries.js';
@@ -41,6 +42,7 @@
 	}
 
 	const setRange = (r: RangeKey) => navigate({ range: r });
+	const setLens = (l: 'me' | 'household') => navigate({ lens: l === 'me' ? null : l });
 	const setGranularity = (g: Granularity) => navigate({ g });
 	// Changing the dimension invalidates the series selection (names differ) → reset it.
 	const setDimension = (d: Dimension) => navigate({ dim: d, series: null });
@@ -59,7 +61,12 @@
 			<p class="mb-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase">Reports</p>
 			<h1 class="text-2xl font-semibold text-text-primary">Insights</h1>
 		</div>
-		<RangeSelector value={data.range} onchange={setRange} />
+		<div class="flex flex-wrap items-center gap-2">
+			{#if data.showLens}
+				<LensToggle value={data.lens} onchange={setLens} />
+			{/if}
+			<RangeSelector value={data.range} onchange={setRange} />
+		</div>
 	</div>
 
 	{#if !hasData}

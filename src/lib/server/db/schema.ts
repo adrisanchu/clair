@@ -16,6 +16,8 @@ import { authUser } from './auth.schema';
 // Relative (not $lib): drizzle-kit loads this file outside SvelteKit's alias resolution.
 import { CATEGORY_KINDS } from '../../constants/categories';
 import { SECURITY_EVENTS } from '../../constants/securities';
+import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
+import { LINK_TYPES } from '../../constants/links';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -58,6 +60,12 @@ export const conversionConfidenceEnum = pgEnum('conversion_confidence', [
 // $lib/constants/categories.ts.
 export const categoryKindEnum = pgEnum('category_kind', CATEGORY_KINDS);
 
+export const streamKindEnum = pgEnum('stream_kind', STREAM_KINDS);
+
+export const streamStatusEnum = pgEnum('stream_status', STREAM_STATUSES);
+
+export const transactionLinkTypeEnum = pgEnum('transaction_link_type', LINK_TYPES);
+
 // ─── Workspaces ────────────────────────────────────────────────────────────
 
 export const workspaces = coreSchema.table('workspaces', {
@@ -67,6 +75,11 @@ export const workspaces = coreSchema.table('workspaces', {
 	name: text('name').notNull(),
 	// ownerId references auth.user.id — enforced at app layer (cross-schema)
 	ownerId: text('owner_id').notNull(),
+	// Payback tolerance (EUR) for transaction links: a payback larger than what's left of the
+	// expense by up to this much is capped instead of refused. Settings → Links.
+	linkToleranceEur: numeric('link_tolerance_eur', { precision: 10, scale: 2 })
+		.default('1.00')
+		.notNull(),
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 
@@ -114,6 +127,35 @@ export const bankAccounts = coreSchema.table('bank_accounts', {
 	deletedAt: timestamp('deleted_at'),
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
+
+// ─── Joint accounts ────────────────────────────────────────────────────────
+// Whose money an account is, as opposed to who can see it (`visibility`). Each member carries a
+// share of the account's spending and income; `share` null on every member = equal split (1/n).
+// When shares are set, every member has one and they add up to 1 (API-enforced). An account with
+// no member rows is 100% its owner's. A member other than the owner implies `visibility='full'`.
+
+export const bankAccountMembers = coreSchema.table(
+	'bank_account_members',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		bankAccountId: text('bank_account_id')
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+		// userId references auth.user.id — enforced at app layer (cross-schema)
+		userId: text('user_id').notNull(),
+		share: numeric('share', { precision: 5, scale: 4 }),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('bank_account_members_account_user_idx').on(t.bankAccountId, t.userId),
+		check(
+			'bank_account_members_share_chk',
+			sql`${t.share} IS NULL OR (${t.share} >= 0 AND ${t.share} <= 1)`
+		)
+	]
+);
 
 // ─── CSV uploads ───────────────────────────────────────────────────────────
 
@@ -244,10 +286,6 @@ export const transactions = coreSchema.table(
 		// Locked exchange rate used to compute amountEur (foreign-currency / EUR)
 		exchangeRate: numeric('exchange_rate', { precision: 14, scale: 6 }),
 
-		// Expense split — null means 100% mine; 0.5 means I pay half, etc.
-		// Used for dashboard "effective expense" calculation without a full Splitwise model.
-		myPortion: numeric('my_portion', { precision: 4, scale: 3 }),
-
 		// Original file row position (0-based, set on CSV import; null for manual/cron entries).
 		// Use for round-trip export ordering: ORDER BY accountingDate DESC, originalOrder ASC.
 		originalOrder: integer('original_order'),
@@ -268,6 +306,68 @@ export const transactions = coreSchema.table(
 		index('transactions_accounting_date_idx').on(t.bankAccountId, t.accountingDate),
 		index('transactions_transfer_idx').on(t.transferCounterpartId),
 		index('transactions_conversion_idx').on(t.conversionId)
+	]
+);
+
+// ─── Per-transaction member shares ─────────────────────────────────────────
+// Overrides the account's split for one transaction (e.g. a purchase on the joint card that is
+// only one member's). When a transaction has rows here they cover every member who has a share
+// and add up to 1 (API-enforced); a member without a row has 0. See effectiveShare() in
+// $lib/shares.ts and its SQL twin in queries.ts.
+
+export const transactionShares = coreSchema.table(
+	'transaction_shares',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		transactionId: text('transaction_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		// userId references auth.user.id — enforced at app layer
+		userId: text('user_id').notNull(),
+		share: numeric('share', { precision: 5, scale: 4 }).notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('transaction_shares_tx_user_idx').on(t.transactionId, t.userId),
+		check('transaction_shares_share_chk', sql`${t.share} >= 0 AND ${t.share} <= 1`)
+	]
+);
+
+// ─── Transaction links ─────────────────────────────────────────────────────
+// Obsidian-style relations between transactions: an inflow (`from`) that pays back part or all of
+// an outflow (`to`), in the same account or another, any currency. `amount` is the part of `from`
+// given to `to`, in `from`'s currency (null = all of it). Many-to-many: one Bizum can cover a dinner
+// and two taxis; one dinner can be paid back by three friends. Reports count the outflow at its net
+// amount and the inflow only for what isn't allocated (`reportedEurSql`). Balances never change.
+
+export const transactionLinks = coreSchema.table(
+	'transaction_links',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		workspaceId: text('workspace_id')
+			.notNull()
+			.references(() => workspaces.id),
+		fromTxId: text('from_tx_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		toTxId: text('to_tx_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		type: transactionLinkTypeEnum('type').notNull(),
+		amount: numeric('amount', { precision: 15, scale: 4 }),
+		// createdById references auth.user.id — enforced at app layer
+		createdById: text('created_by_id').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('transaction_links_pair_idx').on(t.fromTxId, t.toTxId),
+		index('transaction_links_to_idx').on(t.toTxId),
+		check('transaction_links_not_self_chk', sql`${t.fromTxId} <> ${t.toTxId}`),
+		check('transaction_links_amount_chk', sql`${t.amount} IS NULL OR ${t.amount} > 0`)
 	]
 );
 
@@ -293,25 +393,46 @@ export const transactionSecurities = coreSchema.table(
 	(t) => [index('transaction_securities_isin_idx').on(t.isin)]
 );
 
-// ─── Per-user category overrides ──────────────────────────────────────────
+// ─── Recurring inflow streams ──────────────────────────────────────────────
+// The same payer arriving on a regular cadence with a stable amount (#91), detected by
+// `refreshStreamSuggestions` and decided by the user: income (a payslip) or a transfer (money from
+// an account Clair doesn't hold). Rows aren't linked to a stream: a stream matches its rows by
+// `matchKey` (`streamKey()` in server/recurring-streams.ts), so new imports pick up the decision.
 
-export const transactionOverrides = coreSchema.table(
-	'transaction_overrides',
+export const recurringStreams = coreSchema.table(
+	'recurring_streams',
 	{
 		id: text('id')
 			.primaryKey()
 			.$defaultFn(() => crypto.randomUUID()),
-		transactionId: text('transaction_id')
+		workspaceId: text('workspace_id')
 			.notNull()
-			.references(() => transactions.id, { onDelete: 'cascade' }),
-		// userId references auth.user.id — enforced at app layer
-		userId: text('user_id').notNull(),
-		category: text('category').notNull(),
-		tags: text('tags').array().default([]).notNull(),
+			.references(() => workspaces.id),
+		bankAccountId: text('bank_account_id')
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+		matchKey: text('match_key').notNull(),
+		// The latest payment's description, for display
+		label: text('label').notNull(),
+		// Suggested while `status = 'suggested'` (null = no hint), the user's choice once decided
+		kind: streamKindEnum('kind'),
+		status: streamStatusEnum('status').default('suggested').notNull(),
+		// Income-kind category the confirmed income rows get (as their categoryOverride)
+		categoryLabel: text('category_label'),
+		cadence: text('cadence').notNull(), // StreamCadence
+		occurrences: integer('occurrences').notNull(),
+		medianAmount: numeric('median_amount', { precision: 15, scale: 4 }).notNull(),
+		currency: text('currency').notNull(),
+		dayOfMonth: integer('day_of_month'),
+		firstSeen: timestamp('first_seen', { mode: 'date' }).notNull(),
+		lastSeen: timestamp('last_seen', { mode: 'date' }).notNull(),
+		// decidedById references auth.user.id — enforced at app layer
+		decidedById: text('decided_by_id'),
+		decidedAt: timestamp('decided_at'),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at').defaultNow().notNull()
 	},
-	(t) => [uniqueIndex('tx_override_user_idx').on(t.transactionId, t.userId)]
+	(t) => [uniqueIndex('recurring_streams_account_key_idx').on(t.bankAccountId, t.matchKey)]
 );
 
 // ─── Currency conversions ───────────────────────────────────────────────────
@@ -471,19 +592,10 @@ export const transactionsRelations = relations(transactions, ({ one, many }) => 
 		relationName: 'TransferPair'
 	}),
 	counterpartOf: many(transactions, { relationName: 'TransferPair' }),
-	overrides: many(transactionOverrides),
 	security: one(transactionSecurities, {
 		fields: [transactions.id],
 		references: [transactionSecurities.transactionId]
 	})
-}));
-
-export const transactionOverridesRelations = relations(transactionOverrides, ({ one }) => ({
-	transaction: one(transactions, {
-		fields: [transactionOverrides.transactionId],
-		references: [transactions.id]
-	}),
-	user: one(authUser, { fields: [transactionOverrides.userId], references: [authUser.id] })
 }));
 
 export const categoriesRelations = relations(categories, ({ one, many }) => ({
@@ -532,6 +644,5 @@ export const userRelations = relations(authUser, ({ many }) => ({
 	bankAccounts: many(bankAccounts),
 	csvUploads: many(csvUploads),
 	paidTransactions: many(transactions),
-	transactionOverrides: many(transactionOverrides),
 	invitesSent: many(invites)
 }));

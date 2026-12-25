@@ -24,6 +24,12 @@ import {
  * without the two conflating. It is export-only/informational on re-import — the
  * adaptive parser has empty `transferTypes`, so a `Type` value never flips the
  * transfer flag, and the enrichment round-trip never writes `isTransfer`.
+ *
+ * `Net (EUR)` is export-only: what the row counts for in reports once its transaction links are
+ * netted (an expense paid back by friends, a payback that's fully allocated), filled only for
+ * linked rows. It is NOT a parser field and must stay that way: the detector matches headers by
+ * substring, and tests/export/run.ts checks that this header leaves the mapping unchanged (a name
+ * like "Net amount" would be read as the amount). Links themselves don't round-trip.
  */
 export const EXPORT_HEADERS = [
 	'Id',
@@ -36,7 +42,8 @@ export const EXPORT_HEADERS = [
 	'Cost Group',
 	'Type',
 	'Notes',
-	'City'
+	'City',
+	'Net (EUR)'
 ] as const;
 
 /**
@@ -68,7 +75,8 @@ export function toCsv(
 		'Cost Group': r.costGroup ?? '',
 		Type: r.isTransfer ? 'transfer' : '',
 		Notes: r.notes ?? '',
-		City: r.city ?? ''
+		City: r.city ?? '',
+		'Net (EUR)': r.netEur === null ? '' : r.netEur.toFixed(2)
 	}));
 
 	return Papa.unparse({ fields: [...EXPORT_HEADERS], data: records }, { newline: '\r\n' });

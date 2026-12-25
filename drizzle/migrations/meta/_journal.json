@@ -148,6 +148,41 @@
       "when": 1797327172260,
       "tag": "0021_transaction_securities",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798160288617,
+      "tag": "0022_drop_my_portion_and_overrides",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798160429393,
+      "tag": "0023_recurring_streams",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798160834075,
+      "tag": "0024_joint_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798161293669,
+      "tag": "0025_transaction_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798212994127,
+      "tag": "0026_link_tolerance",
+      "breakpoints": true
     }
   ]
 }
