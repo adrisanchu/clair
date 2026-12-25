@@ -97,6 +97,9 @@ const { data: session } = authClient.useSession();
 | `tests/fixtures.ts`                | `fixturePath(name)` — the only way harnesses resolve fixtures     |
 | `tests/run-all.ts`                 | `npm run test:all` — discovers `tests/*/run.ts` + `db-test.ts`; harnesses must exit 1 on failure |
 | `scripts/seed-owner.ts`            | Creates first owner account (run once after first migration)      |
+| `src/lib/shares.ts`                | `effectiveShare()` — whose money a row is (joint accounts); SQL twin `effectiveShareSql` |
+| `src/lib/links.ts`                 | `netEur()` — transaction-link netting; SQL twin `linkNettingSql` (both used by `reportedEurSql`) |
+| `src/lib/server/recurring-streams.ts` | Pure recurring-inflow detection (#91); DB side in `recurring-stream-detector.ts` |
 
 ## Better Auth Patterns
 
@@ -162,7 +165,7 @@ cookies across localhost ports — without it, logging into one would log you ou
 #### Test — rebuild from scratch any time
 
 ```bash
-npm run test:db:reset          # recreate clair_db_test, migrate, seed test@test.com / test1234, import tests/ fixtures (no AI)
+npm run test:db:reset          # recreate clair_db_test, migrate, seed test@test.com + partner@test.com (test1234), import tests/ fixtures (no AI), make Caixa joint
 npm run test:db:reset -- --ai  # same, but AI-tag on import (key from .env.test.local)
 npm run dev:test               # http://localhost:5174
 npm run test:all               # rebuild test DB + run every harness → one pass/fail (--no-reset, --filter=<text>)
@@ -248,6 +251,8 @@ src/routes/
 
 - **`auth.schema.ts`** (auto-generated): `user`, `session`, `account`, `verification`
 - **`schema.ts`** (business tables): `workspaces`, `bankAccounts`, `transactions`, etc. — re-exports auth schema
+- Whose money: `bank_account_members` (account split) + `transaction_shares` (per-transaction override);
+  relations between rows: `transaction_links` (paybacks/refunds); income detection: `recurring_streams`
 - All business tables reference `user.id` (from auth schema — singular, not plural)
 - Custom user fields (`workspaceId`, `role`) live in `auth.ts` → `user.additionalFields`
 - Never put `passwordHash` on the user table — Better Auth stores passwords in the `account` table
@@ -292,7 +297,8 @@ row 15, negative debits). `bbva_es` is not yet built.
 | 6     | CSV export                                                 | **Complete** |
 | 7     | Settings, upload history, mobile polish, empty states      | In progress — upload history and empty states done; Settings lacks the CSV columns, members and account tabs (#13) |
 | —     | Multi-currency (FX conversions, EUR-unified reporting)     | **Complete** — `currency-converter.ts`, `currency_conversions` |
-| —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **not built** (#48) |
+| —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **complete** as transaction links |
+| —     | Joint accounts + Me / Household lens; recurring income streams (#91) | **Complete** — `bank_account_members`, `transaction_shares`, `recurring_streams` |
 
 ## Design Decisions
 
@@ -341,6 +347,53 @@ the links and returns the open options.
   past import against the stored links; `-- --file=<export>` also tries a new file).
 - The AI never sets `isTransfer` on person-to-person payments (`PERSON_TO_PERSON_PATTERN`): they are
   real spending, and transfers are excluded from reports.
+
+### Recurring income streams (#91)
+
+Payslips used to vanish from income: Bankinter words them "TRANSF NOMIN /…", which `preCategorize`'s
+`/\bTRANS/` flagged as transfers. Two layers fix it:
+
+- **Income wording wins** (`INCOME_DESCRIPTION_PATTERN` in `$lib/constants/income.ts`): an *inflow*
+  reading like a payslip, tax refund, pension or benefit is never a transfer candidate, even if the
+  bank's type column says so.
+- **Recurring streams**: after transfer detection, every import runs `refreshStreamSuggestions()` over
+  the workspace's unlinked inflows: same key (`streamKey()`: payer, else description without numbers),
+  weekly/biweekly/monthly cadence, stable amount *at its current level* (a contribution that drops
+  from 1,000 to 500 is still one stream). Suggestions appear on /transfers; the user files a stream as
+  **income** (rows lose `isTransfer`, get an income-kind `categoryOverride`) or **transfer** (stay
+  movements). Decisions are never overwritten and later imports apply them (`applyConfirmedStreams`).
+- Never decide income from `kind='income'` alone while transfer flags can be wrong.
+
+### Joint accounts and the Me / Household lens
+
+`visibility` says who can **see** an account; `bank_account_members` says whose **money** it is.
+
+- Members split an account equally (1/n, `share` null) unless shares are set (all set, summing to 1).
+  An account without member rows is 100% its owner's. New accounts get their owner as sole member.
+- A member other than the owner keeps the account at `visibility='full'` (the API sets it and refuses
+  to lower it), so the existing access helpers already give members full access.
+- `transaction_shares` overrides the split for one transaction ("only mine"); a member without a row
+  in an override has 0. Not allowed on transfer/conversion legs or opening balances.
+- Rule: `effectiveShare()` in `$lib/shares.ts`; SQL twin `effectiveShareSql()` in `queries.ts`.
+- **Reports**: `reportedEurSql(lens)` is the single value every spending/income aggregation sums:
+  face EUR + link netting, × the user's share in the `me` lens (rows with share 0 drop out).
+  `household` = every accessible account at face value. Insights shows the toggle when the
+  workspace has more than one member. Balances, net worth and per-account cost basis keep `amount`.
+
+### Transaction links (paybacks and refunds)
+
+An inflow that pays back an outflow — a friend's Bizum for a shared dinner, a shop refund — is a
+**link**, not a transfer (transfers: two own accounts, mirrored amounts, net zero).
+
+- `transaction_links`: `from` (inflow) → `to` (outflow), type `reimburses | refunds`, optional
+  `amount` = part of `from` in its currency (null = all). Same or different account, any currency,
+  many-to-many (one transfer can cover a dinner and two taxis).
+- Netting (`netEur()` in `$lib/links.ts`, SQL twin `linkNettingSql`): `to` counts `eur + Σ received`,
+  `from` counts `eur − Σ given`; allocations are valued at `from`'s own EUR rate. Validation
+  (`validateNewLink`): `from` can't give more than it has, `to` never flips sign.
+- Linking an orphan `isTransfer` inflow clears its flag. Linked transfer/conversion legs and opening
+  balances can't be linked. A link's other side on an account the viewer can't see is shown masked.
+- These replace #48's planned `settlement` groups; cost groups stay a plain label.
 
 ### Securities and tax
 
