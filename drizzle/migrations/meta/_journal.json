@@ -148,6 +148,13 @@
       "when": 1797327172260,
       "tag": "0021_transaction_securities",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798160288617,
+      "tag": "0022_drop_my_portion_and_overrides",
+      "breakpoints": true
     }
   ]
 }

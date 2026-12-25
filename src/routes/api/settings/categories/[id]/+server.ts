@@ -21,8 +21,7 @@ async function getOwnedCategory(categoryId: string, workspaceId: string) {
 // kind: top-level categories always carry one; null on a subcategory = same as parent.
 // Re-nesting without an explicit kind keeps the effective kind stable (kindAfterMove).
 // When name changes: propagates to transactions.category, transactions.category_ai,
-// transactions.category_override, and transaction_overrides.category within the
-// workspace (atomic DB transaction).
+// and transactions.category_override within the workspace (atomic DB transaction).
 
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
@@ -131,17 +130,6 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 				FROM "core"."bank_accounts" ba
 				WHERE t."category_ai" = ${oldName}
 				  AND t."bank_account_id" = ba."id"
-				  AND ba."workspace_id" = ${workspaceId}
-			`);
-
-			// Propagate to transaction_overrides.category
-			await tx.execute(sql`
-				UPDATE "core"."transaction_overrides" tov
-				SET "category" = ${newName}
-				FROM "core"."transactions" t
-				JOIN "core"."bank_accounts" ba ON t."bank_account_id" = ba."id"
-				WHERE tov."transaction_id" = t."id"
-				  AND tov."category" = ${oldName}
 				  AND ba."workspace_id" = ${workspaceId}
 			`);
 		}

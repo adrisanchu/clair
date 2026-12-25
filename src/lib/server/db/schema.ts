@@ -244,10 +244,6 @@ export const transactions = coreSchema.table(
 		// Locked exchange rate used to compute amountEur (foreign-currency / EUR)
 		exchangeRate: numeric('exchange_rate', { precision: 14, scale: 6 }),
 
-		// Expense split — null means 100% mine; 0.5 means I pay half, etc.
-		// Used for dashboard "effective expense" calculation without a full Splitwise model.
-		myPortion: numeric('my_portion', { precision: 4, scale: 3 }),
-
 		// Original file row position (0-based, set on CSV import; null for manual/cron entries).
 		// Use for round-trip export ordering: ORDER BY accountingDate DESC, originalOrder ASC.
 		originalOrder: integer('original_order'),
@@ -291,27 +287,6 @@ export const transactionSecurities = coreSchema.table(
 		price: numeric('price', { precision: 20, scale: 10 }) // per share, in the row's currency
 	},
 	(t) => [index('transaction_securities_isin_idx').on(t.isin)]
-);
-
-// ─── Per-user category overrides ──────────────────────────────────────────
-
-export const transactionOverrides = coreSchema.table(
-	'transaction_overrides',
-	{
-		id: text('id')
-			.primaryKey()
-			.$defaultFn(() => crypto.randomUUID()),
-		transactionId: text('transaction_id')
-			.notNull()
-			.references(() => transactions.id, { onDelete: 'cascade' }),
-		// userId references auth.user.id — enforced at app layer
-		userId: text('user_id').notNull(),
-		category: text('category').notNull(),
-		tags: text('tags').array().default([]).notNull(),
-		createdAt: timestamp('created_at').defaultNow().notNull(),
-		updatedAt: timestamp('updated_at').defaultNow().notNull()
-	},
-	(t) => [uniqueIndex('tx_override_user_idx').on(t.transactionId, t.userId)]
 );
 
 // ─── Currency conversions ───────────────────────────────────────────────────
@@ -471,19 +446,10 @@ export const transactionsRelations = relations(transactions, ({ one, many }) => 
 		relationName: 'TransferPair'
 	}),
 	counterpartOf: many(transactions, { relationName: 'TransferPair' }),
-	overrides: many(transactionOverrides),
 	security: one(transactionSecurities, {
 		fields: [transactions.id],
 		references: [transactionSecurities.transactionId]
 	})
-}));
-
-export const transactionOverridesRelations = relations(transactionOverrides, ({ one }) => ({
-	transaction: one(transactions, {
-		fields: [transactionOverrides.transactionId],
-		references: [transactions.id]
-	}),
-	user: one(authUser, { fields: [transactionOverrides.userId], references: [authUser.id] })
 }));
 
 export const categoriesRelations = relations(categories, ({ one, many }) => ({
@@ -532,6 +498,5 @@ export const userRelations = relations(authUser, ({ many }) => ({
 	bankAccounts: many(bankAccounts),
 	csvUploads: many(csvUploads),
 	paidTransactions: many(transactions),
-	transactionOverrides: many(transactionOverrides),
 	invitesSent: many(invites)
 }));

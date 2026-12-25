@@ -62,7 +62,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 // ─── DELETE /api/accounts/[id] ────────────────────────────────────────────────
 // Hard-delete an account and all its data. Owner only.
 // Postgres ON DELETE CASCADE handles the rest:
-//   bankAccounts → csvUploads, transactions → transactionOverrides
+//   bankAccounts → csvUploads, transactions
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
