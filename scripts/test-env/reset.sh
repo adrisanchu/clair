@@ -45,6 +45,9 @@ npx drizzle-kit migrate
 
 echo "→ Seeding test user…"
 npx tsx scripts/seed-owner.ts --email=test@test.com --name="Test" --password=test1234
+echo "→ Seeding partner (second workspace member)…"
+npx tsx scripts/seed-member.ts --email=partner@test.com --name="Partner" --password=test1234 --workspace-of=test@test.com
+PARTNER_ID=$(docker exec clair_db_test psql -U root -d local -tAc "SELECT id FROM auth.\"user\" WHERE email = 'partner@test.com'")
 
 # ── Fixtures via a throwaway dev server on its own port ─────────────────────
 SEED_PORT=5199
@@ -69,7 +72,7 @@ for _ in $(seq 1 60); do
 done
 
 echo "→ Importing fixtures…"
-npx tsx scripts/test-env/seed-fixtures.ts --base-url="$SEED_URL"
+npx tsx scripts/test-env/seed-fixtures.ts --base-url="$SEED_URL" --joint-with="$PARTNER_ID"
 
 echo "→ Summary"
 docker exec clair_db_test psql -U root -d local -c "
