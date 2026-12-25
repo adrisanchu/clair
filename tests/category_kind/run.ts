@@ -16,6 +16,8 @@ import {
 	effectiveKind,
 	kindAfterMove,
 	isCategoryKind,
+	groupCategoriesByKind,
+	kindOfLabel,
 	type CategoryKind
 } from '../../src/lib/constants/categories.js';
 import {
@@ -173,6 +175,43 @@ check(
 	'returns need an investment parent (income under expense parent ≠ return)',
 	buildInvestmentSeries(tsRows, noInvestCats) === null
 );
+
+console.log('\n── groupCategoriesByKind ─────────────────────────────────────');
+const sorted = cats.map((c, i) => ({ ...c, sortOrder: 10 - i })); // reverse of declaration order
+const groups = groupCategoriesByKind(sorted);
+check(
+	'groups in expense → income → investment order',
+	JSON.stringify(groups.map((g) => g.kind)) === JSON.stringify(['expense', 'income', 'investment'])
+);
+check(
+	'parents sorted by sortOrder within a group',
+	JSON.stringify(groups[0].parents.map((p) => p.name)) === JSON.stringify(['Home', 'Groceries'])
+);
+const invGroup = groups.find((g) => g.kind === 'investment');
+check(
+	'children stay under their parent, sorted, with their effective kind',
+	JSON.stringify(invGroup?.parents[0].children.map((c) => [c.name, c.effectiveKind])) ===
+		JSON.stringify([
+			['Returns', 'income'],
+			['Funds', 'investment']
+		])
+);
+check(
+	'an income child under an expense parent stays in Spending',
+	groups[0].parents.find((p) => p.name === 'Home')?.children[0]?.effectiveKind === 'income'
+);
+check(
+	'empty groups are dropped',
+	JSON.stringify(groupCategoriesByKind(cats.filter((c) => c.id === 'g')).map((g) => g.kind)) ===
+		JSON.stringify(['expense'])
+);
+
+console.log('\n── kindOfLabel ───────────────────────────────────────────────');
+check('top-level label', kindOfLabel('Ingresos', cats) === 'income');
+check('inheriting subcategory', kindOfLabel('Funds', cats) === 'investment');
+check('overriding subcategory', kindOfLabel('Side gigs', cats) === 'income');
+check('unknown label → null (nothing to explain)', kindOfLabel('Unmapped bank label', cats) === null);
+check('no label → null', kindOfLabel(null, cats) === null);
 
 console.log('\n── bucketStart (matches Postgres DATE_TRUNC) ─────────────────');
 check('month', bucketStart(new Date('2026-06-14T10:00:00Z'), 'month') === '2026-06-01');

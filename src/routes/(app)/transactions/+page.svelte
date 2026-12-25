@@ -704,6 +704,7 @@
 	tx={detailTx}
 	focusLinks={detailFocusLinks}
 	costGroups={data.costGroups}
+	categories={data.categories}
 	onlink={(id) => {
 		detailOpen = false;
 		dialogTxId = id;
