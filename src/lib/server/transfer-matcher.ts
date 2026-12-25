@@ -76,7 +76,7 @@ const GENERIC_WORDS = new Set([
 ]);
 
 /** Lower-cased words of 4+ letters without accents, minus the generic ones. */
-function significantWords(text: string): Set<string> {
+export function significantWords(text: string): Set<string> {
 	const words = fold(text).match(/[a-z]{4,}/g) ?? [];
 	return new Set(words.filter((w) => !GENERIC_WORDS.has(w)));
 }

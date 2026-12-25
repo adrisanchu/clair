@@ -5,11 +5,16 @@
  * same account or another, any currency. Unlike a transfer it doesn't need mirrored amounts, and it
  * changes what the expense counts for in reports (its net), never a balance.
  */
-import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
 import { bankAccounts, transactionLinks, transactions, workspaces } from './db/schema.js';
 import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 import { allocationEur, netEur, planLink, type LinkLeg } from '$lib/links.js';
+import { HOUSEHOLD, reportedEurSql } from './db/queries.js';
+import { pairKey, rankLinkCandidates } from './link-ranking.js';
+
+const fromTx = aliasedTable(transactions, 'from_tx');
+const toTx = aliasedTable(transactions, 'to_tx');
 import {
 	LINK_CANDIDATES_LIMIT,
 	LINK_SEARCH_WINDOW_DAYS,
@@ -220,52 +225,115 @@ export interface LinkCandidate {
 	daysDiff: number;
 }
 
+/** Rows scored per search; the picker shows the best LINK_CANDIDATES_LIMIT of them. */
+const LINK_RANK_POOL = 1000;
+
+/** EUR still open on a row: |net| while it keeps its sign, else 0 (fully settled). */
+function openEur(amount: string, netEur: string | null): number {
+	const a = parseFloat(amount);
+	const net = netEur === null ? NaN : parseFloat(netEur);
+	if (!Number.isFinite(net)) return Math.abs(a);
+	return Math.sign(net) === Math.sign(a) ? Math.abs(net) : 0;
+}
+
 /**
  * Rows that could be linked to `txId`: the opposite sign, any account the user sees in full (the
  * same one included — a friend's Bizum often lands where the expense was paid), posted, not a
- * transfer or conversion leg, within LINK_SEARCH_WINDOW_DAYS. `q` narrows by description or notes.
- * Closest in time first.
+ * transfer or conversion leg, within LINK_SEARCH_WINDOW_DAYS, not already settled. `q` narrows by
+ * description or notes. Ranked by `rankLinkCandidates` (amount fit, shared names, pairs linked
+ * before), closest in time breaking ties.
  */
 export async function queryLinkCandidates(
 	txId: string,
 	q: string,
 	accessibleIds: string[]
 ): Promise<LinkCandidate[]> {
-	const [{ tx }] = await loadRows([txId], accessibleIds);
+	const [{ tx, workspaceId }] = await loadRows([txId], accessibleIds);
 	const sign = parseFloat(tx.amount) > 0 ? sql`< 0` : sql`> 0`;
 	// The source's day, read in SQL: a raw Date in a sql`` template isn't serialised by the driver,
 	// and formatting it in JS would shift it by the timezone.
 	const sourceDay = sql`(SELECT s.accounting_date::date FROM "core"."transactions" s WHERE s.id = ${tx.id})`;
 	const daysApart = sql`abs(${transactions.accountingDate}::date - ${sourceDay})`;
+	const net = reportedEurSql(HOUSEHOLD);
 	const term = q.trim();
-	const rows = await db
-		.select({
-			id: transactions.id,
-			accountingDate: transactions.accountingDate,
-			description: transactions.description,
-			amount: transactions.amount,
-			currency: transactions.currency,
-			accountName: bankAccounts.displayName,
-			daysDiff: sql<number>`${daysApart}`
-		})
-		.from(transactions)
-		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
-		.where(
-			and(
-				inArray(transactions.bankAccountId, accessibleIds),
-				ne(transactions.id, tx.id),
-				eq(transactions.status, 'posted'),
-				eq(transactions.isOpeningBalance, false),
-				isNull(transactions.transferCounterpartId),
-				isNull(transactions.conversionCounterpartId),
-				sql`${transactions.amount}::numeric ${sign}`,
-				sql`${daysApart} <= ${LINK_SEARCH_WINDOW_DAYS}`,
-				term
-					? or(ilike(transactions.description, `%${term}%`), ilike(transactions.notes, `%${term}%`))
-					: undefined
+
+	const [rows, [source], pastLinks, workspace] = await Promise.all([
+		db
+			.select({
+				id: transactions.id,
+				accountingDate: transactions.accountingDate,
+				description: transactions.description,
+				amount: transactions.amount,
+				currency: transactions.currency,
+				accountName: bankAccounts.displayName,
+				daysDiff: sql<number>`${daysApart}`,
+				netEur: sql<string | null>`${net}`
+			})
+			.from(transactions)
+			.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
+			.where(
+				and(
+					inArray(transactions.bankAccountId, accessibleIds),
+					ne(transactions.id, tx.id),
+					eq(transactions.status, 'posted'),
+					eq(transactions.isOpeningBalance, false),
+					isNull(transactions.transferCounterpartId),
+					isNull(transactions.conversionCounterpartId),
+					sql`${transactions.amount}::numeric ${sign}`,
+					sql`${daysApart} <= ${LINK_SEARCH_WINDOW_DAYS}`,
+					term
+						? or(
+								ilike(transactions.description, `%${term}%`),
+								ilike(transactions.notes, `%${term}%`)
+							)
+						: undefined
+				)
 			)
-		)
-		.orderBy(daysApart)
-		.limit(LINK_CANDIDATES_LIMIT);
-	return rows.map((r) => ({ ...r, amount: parseFloat(r.amount), daysDiff: Number(r.daysDiff) }));
+			.orderBy(daysApart)
+			.limit(LINK_RANK_POOL),
+		db
+			.select({ netEur: sql<string | null>`${net}` })
+			.from(transactions)
+			.where(eq(transactions.id, tx.id)),
+		// Pairs linked before in this workspace (payback description → expense description).
+		db
+			.select({ fromDesc: fromTx.description, toDesc: toTx.description })
+			.from(transactionLinks)
+			.innerJoin(fromTx, eq(fromTx.id, transactionLinks.fromTxId))
+			.innerJoin(toTx, eq(toTx.id, transactionLinks.toTxId))
+			.where(eq(transactionLinks.workspaceId, workspaceId)),
+		db.query.workspaces.findFirst({
+			where: eq(workspaces.id, workspaceId),
+			columns: { linkToleranceEur: true }
+		})
+	]);
+
+	const ranked = rankLinkCandidates(
+		{
+			id: tx.id,
+			description: tx.description,
+			amount: parseFloat(tx.amount),
+			openEur: openEur(tx.amount, source?.netEur ?? null),
+			daysDiff: 0
+		},
+		rows.map((r) => ({
+			...r,
+			amount: parseFloat(r.amount),
+			daysDiff: Number(r.daysDiff),
+			openEur: openEur(r.amount, r.netEur)
+		})),
+		{
+			toleranceEur: parseFloat(workspace?.linkToleranceEur ?? '0'),
+			pastPairs: new Set(pastLinks.map((l) => pairKey(l.fromDesc, l.toDesc)))
+		}
+	);
+	return ranked.slice(0, LINK_CANDIDATES_LIMIT).map((r) => ({
+		id: r.id,
+		accountingDate: r.accountingDate,
+		description: r.description,
+		amount: r.amount,
+		currency: r.currency,
+		accountName: r.accountName,
+		daysDiff: r.daysDiff
+	}));
 }

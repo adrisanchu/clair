@@ -398,6 +398,13 @@ An inflow that pays back an outflow — a friend's Bizum for a shared dinner, a 
   link is refused. An empty amount on a partly used payment stores what's left, never null.
 - Linking an orphan `isTransfer` inflow clears its flag. Linked transfer/conversion legs and opening
   balances can't be linked. A link's other side on an account the viewer can't see is shown masked.
+- **Picker ranking** (`rankLinkCandidates` in `server/link-ranking.ts`, weights `LINK_SCORE`): amount
+  fit against what's still open (exact within tolerance ≫ a part, scaled; an even 1/n share scores
+  extra), a shared significant word, the same description pair linked before; days apart only
+  breaks ties. Settled rows drop out.
+- **Table**: `queryTransactions` returns `link` (linked ids, net EUR, share settled) per row, from
+  the same `reportedEurSql`. `LinkHint` (green badge, ring = share settled) sits beside T/C; the
+  amount keeps the bank figure with a "net" line under it.
 - These replace #48's planned `settlement` groups; cost groups stay a plain label.
 
 ### Securities and tax

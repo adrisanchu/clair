@@ -238,14 +238,17 @@ try {
 
 	// ── H. Candidate search (the picker) ────────────────────────────────────
 	console.log('\n── H. link candidates ────────────────────────────────────────');
+	const freshSame = await row(joint, 15, 'BIZUM C');
+	const freshOther = await row(other, 15, 'BIZUM D');
 	const forDinner = await queryLinkCandidates(dinner, '', [...accountIds]);
 	const ids = new Set(forDinner.map((c) => c.id));
 	check(
 		'runs and returns money coming in',
 		forDinner.length > 0 && forDinner.every((c) => c.amount > 0)
 	);
-	check('same account included', ids.has(payback));
-	check('other accounts included', ids.has(big));
+	check('same account included', ids.has(freshSame));
+	check('other accounts included', ids.has(freshOther));
+	check('settled paybacks left out (fully used)', !ids.has(payback) && !ids.has(big));
 	check('linked transfer legs left out', !ids.has(legB));
 	check(
 		'closest in time first, days apart computed',
