@@ -68,3 +68,11 @@ export function formatRelativeTime(value: Date | string | null): string {
 	if (!value) return 'No uploads yet';
 	return formatDistanceToNow(toUtcDate(value), { addSuffix: true });
 }
+
+/**
+ * Full local date and time of a real instant ("23 Dec 2026, 14:05"), e.g. the hover text under a
+ * relative time. For moments the app recorded itself (uploads), not bank wall-clock dates.
+ */
+export function formatFullDateTime(value: Date | string): string {
+	return format(toUtcDate(value), 'd MMM yyyy, HH:mm');
+}

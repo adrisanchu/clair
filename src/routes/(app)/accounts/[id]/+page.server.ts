@@ -2,10 +2,17 @@ import { error } from '@sveltejs/kit';
 import { and, asc, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { authUser, bankAccounts, categories, costGroups, csvUploads } from '$lib/server/db/schema.js';
+import {
+	authUser,
+	bankAccounts,
+	categories,
+	costGroups,
+	csvUploads
+} from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { getEurBalances } from '$lib/server/balance.js';
 import { queryNetInvested } from '$lib/server/db/queries.js';
+import { getProfile } from '$lib/server/parsers/index.js';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
 	if (!locals.user) error(401);
@@ -22,8 +29,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 	const [uploads, partner, cats, groups, eurBalances, netInvested] = await Promise.all([
 		db
-			.select()
+			.select({ upload: csvUploads, uploaderName: authUser.name })
 			.from(csvUploads)
+			.leftJoin(authUser, eq(authUser.id, csvUploads.userId))
 			.where(eq(csvUploads.bankAccountId, params.id))
 			.orderBy(desc(csvUploads.uploadedAt))
 			.limit(20),
@@ -69,7 +77,23 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			eurPartial: eurBalances.get(params.id)?.eurPartial ?? false,
 			netInvested: netInvested.get(params.id) ?? 0
 		},
-		uploads,
+		// Only the counts are sent: the outcome id lists can be long and the page just links to them.
+		uploads: uploads.map(({ upload: u, uploaderName }) => ({
+			id: u.id,
+			filename: u.filename,
+			profileName: getProfile(u.bankProfileId)?.displayName ?? u.bankProfileId,
+			uploadedAt: u.uploadedAt,
+			uploadedByMe: u.userId === locals.user!.id,
+			uploaderName,
+			dateRangeFrom: u.dateRangeFrom,
+			dateRangeTo: u.dateRangeTo,
+			importedCount: u.importedCount,
+			flaggedCount: u.flaggedCount,
+			// Older uploads have no outcome: no per-row ids, so their counts can't be deep-linked.
+			hasOutcome: u.outcome != null,
+			updatedCount: u.outcome?.updatedIds.length ?? u.statusUpdates,
+			duplicateCount: u.outcome?.duplicateIds.length ?? u.duplicateCount
+		})),
 		isOwner,
 		partner: partner ?? null,
 		categories: cats,

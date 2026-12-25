@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { format } from 'date-fns';
-	import { formatRelativeTime } from '$lib/datetime';
+	import { formatFullDateTime, formatRelativeTime } from '$lib/datetime';
 	import {
 		ArrowLeft,
 		Upload,
@@ -354,8 +354,16 @@
 								<div class="min-w-0">
 									<p class="truncate font-medium text-text-primary">{upload.filename}</p>
 									<p class="mt-0.5 text-xs text-text-tertiary">
-										{formatUploadRange(upload.dateRangeFrom, upload.dateRangeTo)}
+										{upload.profileName} · {formatUploadRange(
+											upload.dateRangeFrom,
+											upload.dateRangeTo
+										)}
 									</p>
+									{#if !upload.uploadedByMe}
+										<p class="mt-0.5 text-xs text-text-tertiary">
+											Uploaded by {upload.uploaderName ?? 'a removed user'}
+										</p>
+									{/if}
 								</div>
 								<div class="shrink-0 text-right text-xs text-text-tertiary">
 									{#if upload.importedCount > 0}
@@ -368,15 +376,43 @@
 									{:else}
 										<p class="font-medium text-text-secondary">0 imported</p>
 									{/if}
-									{#if upload.outcome && upload.outcome.updatedIds.length > 0}
+									{#if upload.flaggedCount > 0}
+										<!-- Flagged rows are inserted with status 'review', so they are a subset of
+										     "imported". The link shows those still waiting for review. -->
 										<a
-											href="/transactions?upload={upload.id}&outcome=updated"
-											class="block text-primary-600 hover:underline"
+											href="/transactions?filter=review&upload={upload.id}&outcome=inserted"
+											class="block text-warning-600 hover:underline"
 										>
-											{upload.outcome.updatedIds.length} updated →
+											{upload.flaggedCount} flagged for review →
 										</a>
 									{/if}
-									<p>{formatRelativeTime(upload.uploadedAt)}</p>
+									{#if upload.updatedCount > 0}
+										{#if upload.hasOutcome}
+											<a
+												href="/transactions?upload={upload.id}&outcome=updated"
+												class="block text-primary-600 hover:underline"
+											>
+												{upload.updatedCount} updated →
+											</a>
+										{:else}
+											<p>{upload.updatedCount} updated</p>
+										{/if}
+									{/if}
+									{#if upload.duplicateCount > 0}
+										{#if upload.hasOutcome}
+											<a
+												href="/transactions?upload={upload.id}&outcome=duplicate"
+												class="block hover:text-text-secondary hover:underline"
+											>
+												{upload.duplicateCount} duplicates skipped →
+											</a>
+										{:else}
+											<p>{upload.duplicateCount} duplicates skipped</p>
+										{/if}
+									{/if}
+									<p title={formatFullDateTime(upload.uploadedAt)}>
+										{formatRelativeTime(upload.uploadedAt)}
+									</p>
 								</div>
 							</div>
 						{/each}
