@@ -16,6 +16,7 @@ import { authUser } from './auth.schema';
 // Relative (not $lib): drizzle-kit loads this file outside SvelteKit's alias resolution.
 import { CATEGORY_KINDS } from '../../constants/categories';
 import { SECURITY_EVENTS } from '../../constants/securities';
+import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -57,6 +58,10 @@ export const conversionConfidenceEnum = pgEnum('conversion_confidence', [
 // How a category's rows count in reports (expense / income / investment) — see
 // $lib/constants/categories.ts.
 export const categoryKindEnum = pgEnum('category_kind', CATEGORY_KINDS);
+
+export const streamKindEnum = pgEnum('stream_kind', STREAM_KINDS);
+
+export const streamStatusEnum = pgEnum('stream_status', STREAM_STATUSES);
 
 // ─── Workspaces ────────────────────────────────────────────────────────────
 
@@ -287,6 +292,48 @@ export const transactionSecurities = coreSchema.table(
 		price: numeric('price', { precision: 20, scale: 10 }) // per share, in the row's currency
 	},
 	(t) => [index('transaction_securities_isin_idx').on(t.isin)]
+);
+
+// ─── Recurring inflow streams ──────────────────────────────────────────────
+// The same payer arriving on a regular cadence with a stable amount (#91), detected by
+// `refreshStreamSuggestions` and decided by the user: income (a payslip) or a transfer (money from
+// an account Clair doesn't hold). Rows aren't linked to a stream: a stream matches its rows by
+// `matchKey` (`streamKey()` in server/recurring-streams.ts), so new imports pick up the decision.
+
+export const recurringStreams = coreSchema.table(
+	'recurring_streams',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		workspaceId: text('workspace_id')
+			.notNull()
+			.references(() => workspaces.id),
+		bankAccountId: text('bank_account_id')
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+		matchKey: text('match_key').notNull(),
+		// The latest payment's description, for display
+		label: text('label').notNull(),
+		// Suggested while `status = 'suggested'` (null = no hint), the user's choice once decided
+		kind: streamKindEnum('kind'),
+		status: streamStatusEnum('status').default('suggested').notNull(),
+		// Income-kind category the confirmed income rows get (as their categoryOverride)
+		categoryLabel: text('category_label'),
+		cadence: text('cadence').notNull(), // StreamCadence
+		occurrences: integer('occurrences').notNull(),
+		medianAmount: numeric('median_amount', { precision: 15, scale: 4 }).notNull(),
+		currency: text('currency').notNull(),
+		dayOfMonth: integer('day_of_month'),
+		firstSeen: timestamp('first_seen', { mode: 'date' }).notNull(),
+		lastSeen: timestamp('last_seen', { mode: 'date' }).notNull(),
+		// decidedById references auth.user.id — enforced at app layer
+		decidedById: text('decided_by_id'),
+		decidedAt: timestamp('decided_at'),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+		updatedAt: timestamp('updated_at').defaultNow().notNull()
+	},
+	(t) => [uniqueIndex('recurring_streams_account_key_idx').on(t.bankAccountId, t.matchKey)]
 );
 
 // ─── Currency conversions ───────────────────────────────────────────────────

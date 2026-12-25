@@ -81,7 +81,8 @@ function significantWords(text: string): Set<string> {
 	return new Set(words.filter((w) => !GENERIC_WORDS.has(w)));
 }
 
-function fold(text: string): string {
+/** Lower-cased, without accents. */
+export function fold(text: string): string {
 	return text
 		.normalize('NFD')
 		.replace(/\p{Diacritic}/gu, '')

@@ -23,6 +23,7 @@ import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { detectAndLinkTransfers } from '$lib/server/transfer-detector.js';
 import { detectFxPairs, rescanWorkspaceConversions } from '$lib/server/currency-converter.js';
 import { autoTagUpload } from '$lib/server/ai/auto-tag.js';
+import { refreshStreamSuggestions } from '$lib/server/recurring-stream-detector.js';
 import type { NormalizedTransaction, SecurityDetails } from '$lib/server/parsers/types.js';
 import type { UploadOutcomeChange } from '$lib/server/db/schema.js';
 
@@ -245,6 +246,10 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	]);
 	const detectedConversions = [...fxPairs, ...rescanConversions];
 
+	// Recurring inflow streams (#91): after transfers have linked, an unlinked inflow that recurs
+	// (a payslip, a member's monthly contribution) is suggested for the user to classify.
+	const pendingStreams = await refreshStreamSuggestions(account.workspaceId);
+
 	// AI auto-tag uncategorised transactions (gracefully skips if no API key)
 	const aiTagResult = await autoTagUpload(upload.id, account.workspaceId);
 
@@ -259,6 +264,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		detectedConversions,
 		newCategories,
 		newCostGroups,
+		pendingStreams,
 		aiTagged: aiTagResult.tagged
 	});
 };
