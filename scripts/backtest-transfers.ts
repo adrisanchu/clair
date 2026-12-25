@@ -75,6 +75,7 @@ function parserFlag(r: Row): boolean {
 	if (ATM_WITHDRAWAL_PATTERN.test(r.description)) return true;
 	return preCategorize({
 		description: r.description,
+		amount: r.amount,
 		isTransferCandidate: false
 	} as Parameters<typeof preCategorize>[0]).isTransferCandidate;
 }
