@@ -162,6 +162,13 @@
       "when": 1798160429393,
       "tag": "0023_recurring_streams",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798160834075,
+      "tag": "0024_joint_accounts",
+      "breakpoints": true
     }
   ]
 }

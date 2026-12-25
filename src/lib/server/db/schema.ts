@@ -120,6 +120,35 @@ export const bankAccounts = coreSchema.table('bank_accounts', {
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 
+// ─── Joint accounts ────────────────────────────────────────────────────────
+// Whose money an account is, as opposed to who can see it (`visibility`). Each member carries a
+// share of the account's spending and income; `share` null on every member = equal split (1/n).
+// When shares are set, every member has one and they add up to 1 (API-enforced). An account with
+// no member rows is 100% its owner's. A member other than the owner implies `visibility='full'`.
+
+export const bankAccountMembers = coreSchema.table(
+	'bank_account_members',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		bankAccountId: text('bank_account_id')
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+		// userId references auth.user.id — enforced at app layer (cross-schema)
+		userId: text('user_id').notNull(),
+		share: numeric('share', { precision: 5, scale: 4 }),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('bank_account_members_account_user_idx').on(t.bankAccountId, t.userId),
+		check(
+			'bank_account_members_share_chk',
+			sql`${t.share} IS NULL OR (${t.share} >= 0 AND ${t.share} <= 1)`
+		)
+	]
+);
+
 // ─── CSV uploads ───────────────────────────────────────────────────────────
 
 /** Which change a re-imported row applied to an existing transaction. */
@@ -269,6 +298,32 @@ export const transactions = coreSchema.table(
 		index('transactions_accounting_date_idx').on(t.bankAccountId, t.accountingDate),
 		index('transactions_transfer_idx').on(t.transferCounterpartId),
 		index('transactions_conversion_idx').on(t.conversionId)
+	]
+);
+
+// ─── Per-transaction member shares ─────────────────────────────────────────
+// Overrides the account's split for one transaction (e.g. a purchase on the joint card that is
+// only one member's). When a transaction has rows here they cover every member who has a share
+// and add up to 1 (API-enforced); a member without a row has 0. See effectiveShare() in
+// $lib/shares.ts and its SQL twin in queries.ts.
+
+export const transactionShares = coreSchema.table(
+	'transaction_shares',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		transactionId: text('transaction_id')
+			.notNull()
+			.references(() => transactions.id, { onDelete: 'cascade' }),
+		// userId references auth.user.id — enforced at app layer
+		userId: text('user_id').notNull(),
+		share: numeric('share', { precision: 5, scale: 4 }).notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('transaction_shares_tx_user_idx').on(t.transactionId, t.userId),
+		check('transaction_shares_share_chk', sql`${t.share} >= 0 AND ${t.share} <= 1`)
 	]
 );
 
