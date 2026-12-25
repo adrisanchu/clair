@@ -10,7 +10,8 @@ import { db } from './db/index.js';
 import { bankAccounts, recurringStreams, transactions } from './db/schema.js';
 import { authUser } from './db/auth.schema.js';
 import { effectiveKindSql } from './db/queries.js';
-import { detectRecurringStreams, type StreamRow } from './recurring-streams.js';
+import { detectRecurringStreams, streamKey, type StreamRow } from './recurring-streams.js';
+import type { StreamKind } from '$lib/constants/recurring.js';
 
 /**
  * Inflows that could belong to a stream: posted, not an opening balance, without a transfer or
@@ -165,4 +166,129 @@ export async function listStreamSuggestions(accountIds: string[]) {
 			)
 		)
 		.orderBy(sql`${recurringStreams.medianAmount} DESC`);
+}
+
+export type StreamDecision =
+	| { decision: 'income'; categoryLabel: string }
+	| { decision: 'transfer' }
+	| { decision: 'reject' };
+
+/**
+ * Inflows of an account that belong to a stream: same key, posted, not an opening balance, and
+ * not a linked transfer or conversion leg (those stay as the user or the matcher linked them).
+ */
+async function streamRows(bankAccountId: string, matchKey: string, onlyIds?: string[]) {
+	if (onlyIds && onlyIds.length === 0) return [];
+	const rows = await db
+		.select({
+			id: transactions.id,
+			description: transactions.description,
+			debtorName: transactions.debtorName,
+			creditorName: transactions.creditorName,
+			categoryOverride: transactions.categoryOverride
+		})
+		.from(transactions)
+		.where(
+			and(
+				eq(transactions.bankAccountId, bankAccountId),
+				onlyIds ? inArray(transactions.id, onlyIds) : undefined,
+				eq(transactions.status, 'posted'),
+				eq(transactions.isOpeningBalance, false),
+				isNull(transactions.transferCounterpartId),
+				isNull(transactions.conversionCounterpartId),
+				gt(sql`${transactions.amount}::numeric`, sql`0`)
+			)
+		);
+	return rows.filter(
+		(r) =>
+			streamKey({ description: r.description, counterparty: r.debtorName ?? r.creditorName }) ===
+			matchKey
+	);
+}
+
+/**
+ * Writes a confirmed stream's meaning onto its rows. Income: not a transfer, and the stream's
+ * category where the user hasn't set one. Transfer: a movement, out of every report.
+ * Returns how many rows changed.
+ */
+async function applyStream(
+	stream: {
+		bankAccountId: string;
+		matchKey: string;
+		kind: StreamKind | null;
+		categoryLabel: string | null;
+	},
+	userId: string,
+	onlyIds?: string[]
+): Promise<number> {
+	const rows = await streamRows(stream.bankAccountId, stream.matchKey, onlyIds);
+	if (rows.length === 0 || !stream.kind) return 0;
+	const ids = rows.map((r) => r.id);
+	const now = new Date();
+
+	if (stream.kind === 'transfer') {
+		await db
+			.update(transactions)
+			.set({ isTransfer: true, updatedAt: now })
+			.where(inArray(transactions.id, ids));
+		return ids.length;
+	}
+
+	await db
+		.update(transactions)
+		.set({ isTransfer: false, updatedAt: now })
+		.where(inArray(transactions.id, ids));
+	const uncategorised = rows.filter((r) => r.categoryOverride === null).map((r) => r.id);
+	if (stream.categoryLabel && uncategorised.length > 0) {
+		await db
+			.update(transactions)
+			.set({ categoryOverride: stream.categoryLabel, categoryOverrideById: userId })
+			// Guarded like auto-tag: a category the user set meanwhile is never overwritten.
+			.where(and(inArray(transactions.id, uncategorised), isNull(transactions.categoryOverride)));
+	}
+	return ids.length;
+}
+
+/** Records the user's decision on a stream and applies it to the stream's rows. */
+export async function decideStream(
+	streamId: string,
+	decision: StreamDecision,
+	userId: string
+): Promise<{ applied: number }> {
+	const kind: StreamKind | null = decision.decision === 'reject' ? null : decision.decision;
+	const [stream] = await db
+		.update(recurringStreams)
+		.set({
+			status: decision.decision === 'reject' ? 'rejected' : 'confirmed',
+			kind,
+			categoryLabel: decision.decision === 'income' ? decision.categoryLabel : null,
+			decidedById: userId,
+			decidedAt: new Date(),
+			updatedAt: new Date()
+		})
+		.where(eq(recurringStreams.id, streamId))
+		.returning();
+	if (!stream || decision.decision === 'reject') return { applied: 0 };
+	return { applied: await applyStream(stream, userId) };
+}
+
+/** Applies the account's confirmed streams to newly imported rows. Returns how many changed. */
+export async function applyConfirmedStreams(
+	bankAccountId: string,
+	newIds: string[],
+	userId: string
+): Promise<number> {
+	if (newIds.length === 0) return 0;
+	const streams = await db
+		.select()
+		.from(recurringStreams)
+		.where(
+			and(
+				eq(recurringStreams.bankAccountId, bankAccountId),
+				eq(recurringStreams.status, 'confirmed')
+			)
+		);
+	let changed = 0;
+	for (const stream of streams) changed += await applyStream(stream, userId, newIds);
+	return changed;
 }

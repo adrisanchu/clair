@@ -8,6 +8,7 @@
 	import TransferPairCard from '$lib/components/transfers/TransferPairCard.svelte';
 	import TransferPairDialog from '$lib/components/transfers/TransferPairDialog.svelte';
 	import ConversionAdvice from '$lib/components/transfers/ConversionAdvice.svelte';
+	import RecurringStreamCard from '$lib/components/transfers/RecurringStreamCard.svelte';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { cn } from '$lib/utils';
 	import type { PageData } from './$types';
@@ -45,7 +46,9 @@
 		{ key: 'all' as Filter, label: 'All', count: data.settled.length + data.orphans.length }
 	]);
 
-	const isEmpty = $derived(data.orphans.length === 0 && data.settled.length === 0);
+	const isEmpty = $derived(
+		data.orphans.length === 0 && data.settled.length === 0 && data.streams.length === 0
+	);
 </script>
 
 {#snippet orphanRow(orphan: OrphanTransfer, variant: 'attention' | 'unmatched')}
@@ -171,6 +174,29 @@
 			</div>
 		{:else}
 			<div class="mx-auto max-w-3xl space-y-8">
+				<!-- Recurring inflows waiting for a decision (#91) -->
+				{#if activeFilter === 'all' && data.streams.length > 0}
+					<section>
+						<div class="mb-3 flex items-center gap-2">
+							<h2 class="text-sm font-semibold text-text-primary">Recurring inflows</h2>
+							<span class="text-xs text-text-tertiary">({data.streams.length})</span>
+						</div>
+						<p class="mb-3 text-xs text-text-tertiary">
+							Money that arrives regularly from the same payer. Tell Clair whether it's income (a
+							payslip, a pension) or a transfer (from your own or a member's account).
+						</p>
+						<div class="space-y-2">
+							{#each data.streams as stream (stream.id)}
+								<RecurringStreamCard
+									{stream}
+									incomeCategories={data.incomeCategories}
+									ondecided={handleChange}
+								/>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
 				<!-- Needs attention -->
 				{#if showAttention && needsAttention.length > 0}
 					<section>
