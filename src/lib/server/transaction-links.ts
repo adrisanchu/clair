@@ -5,12 +5,16 @@
  * same account or another, any currency. Unlike a transfer it doesn't need mirrored amounts, and it
  * changes what the expense counts for in reports (its net), never a balance.
  */
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
 import { bankAccounts, transactionLinks, transactions } from './db/schema.js';
 import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 import { allocationEur, netEur, validateNewLink, type LinkLeg } from '$lib/links.js';
-import type { LinkType } from '$lib/constants/links.js';
+import {
+	LINK_CANDIDATES_LIMIT,
+	LINK_SEARCH_WINDOW_DAYS,
+	type LinkType
+} from '$lib/constants/links.js';
 
 export class LinkError extends Error {}
 
@@ -198,4 +202,60 @@ export async function listLinks(txId: string, accessibleIds: string[]) {
 		views.filter((v) => v.direction === 'given').map((v) => ({ amount: v.amount }))
 	);
 	return { links: views, grossEur: leg(tx).eur, netEur: net };
+}
+
+export interface LinkCandidate {
+	id: string;
+	accountingDate: Date;
+	description: string;
+	amount: number;
+	currency: string;
+	accountName: string;
+	daysDiff: number;
+}
+
+/**
+ * Rows that could be linked to `txId`: the opposite sign, any account the user sees in full (the
+ * same one included — a friend's Bizum often lands where the expense was paid), posted, not a
+ * transfer or conversion leg, within LINK_SEARCH_WINDOW_DAYS. `q` narrows by description or notes.
+ * Closest in time first.
+ */
+export async function queryLinkCandidates(
+	txId: string,
+	q: string,
+	accessibleIds: string[]
+): Promise<LinkCandidate[]> {
+	const [{ tx }] = await loadRows([txId], accessibleIds);
+	const sign = parseFloat(tx.amount) > 0 ? sql`< 0` : sql`> 0`;
+	const term = q.trim();
+	const rows = await db
+		.select({
+			id: transactions.id,
+			accountingDate: transactions.accountingDate,
+			description: transactions.description,
+			amount: transactions.amount,
+			currency: transactions.currency,
+			accountName: bankAccounts.displayName,
+			daysDiff: sql<number>`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date)`
+		})
+		.from(transactions)
+		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
+		.where(
+			and(
+				inArray(transactions.bankAccountId, accessibleIds),
+				ne(transactions.id, tx.id),
+				eq(transactions.status, 'posted'),
+				eq(transactions.isOpeningBalance, false),
+				isNull(transactions.transferCounterpartId),
+				isNull(transactions.conversionCounterpartId),
+				sql`${transactions.amount}::numeric ${sign}`,
+				sql`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date) <= ${LINK_SEARCH_WINDOW_DAYS}`,
+				term
+					? or(ilike(transactions.description, `%${term}%`), ilike(transactions.notes, `%${term}%`))
+					: undefined
+			)
+		)
+		.orderBy(sql`abs(${transactions.accountingDate}::date - ${tx.accountingDate}::date)`)
+		.limit(LINK_CANDIDATES_LIMIT);
+	return rows.map((r) => ({ ...r, amount: parseFloat(r.amount), daysDiff: Number(r.daysDiff) }));
 }

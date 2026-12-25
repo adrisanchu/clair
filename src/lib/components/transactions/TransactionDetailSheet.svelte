@@ -11,6 +11,7 @@
 	import CostGroupSelector from '$lib/components/CostGroupSelector.svelte';
 	import AiMark from '$lib/components/ai/AiMark.svelte';
 	import TransactionShares from '$lib/components/transactions/TransactionShares.svelte';
+	import TransactionLinks from '$lib/components/transactions/TransactionLinks.svelte';
 	import { page } from '$app/state';
 	import type { TxRow } from '$lib/server/db/queries';
 	import type { CostGroupRow } from '$lib/types';
@@ -338,6 +339,11 @@
 
 				<!-- Joint accounts: who this one transaction belongs to (saved on its own) -->
 				<TransactionShares txId={tx.id} currentUserId={page.data.user?.id} />
+
+				<!-- Reimbursements and refunds (transaction links); not on transfer/conversion legs -->
+				{#if !tx.transferCounterpartId && !tx.isOpeningBalance && !tx.isConversionLeg}
+					<TransactionLinks txId={tx.id} amount={tx.amount} currency={tx.currency} />
+				{/if}
 
 				<!-- Notes -->
 				<div class="grid gap-1.5">
