@@ -7,9 +7,9 @@
  */
 import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
-import { bankAccounts, transactionLinks, transactions } from './db/schema.js';
+import { bankAccounts, transactionLinks, transactions, workspaces } from './db/schema.js';
 import { PRIMARY_CURRENCY } from '$lib/currencies.js';
-import { allocationEur, netEur, validateNewLink, type LinkLeg } from '$lib/links.js';
+import { allocationEur, netEur, planLink, type LinkLeg } from '$lib/links.js';
 import {
 	LINK_CANDIDATES_LIMIT,
 	LINK_SEARCH_WINDOW_DAYS,
@@ -62,7 +62,7 @@ export async function createLink(args: {
 	amount: number | null;
 	userId: string;
 	accessibleIds: string[];
-}): Promise<typeof transactionLinks.$inferSelect> {
+}): Promise<typeof transactionLinks.$inferSelect & { leftoverEur: number }> {
 	if (args.aId === args.bId) throw new LinkError('A transaction can’t pay itself back');
 	const rows = await loadRows([args.aId, args.bId], args.accessibleIds);
 	if (rows[0].workspaceId !== rows[1].workspaceId) throw new LinkError('Transaction not found');
@@ -82,8 +82,13 @@ export async function createLink(args: {
 	if (existing.some((e) => e.link.fromTxId === from.id && e.link.toTxId === to.id))
 		throw new LinkError('These two are already linked');
 
+	const workspace = await db.query.workspaces.findFirst({
+		where: eq(workspaces.id, rows[0].workspaceId),
+		columns: { linkToleranceEur: true }
+	});
+
 	const amountOf = (a: string | null) => (a === null ? null : parseFloat(a));
-	const problem = validateNewLink({
+	const plan = planLink({
 		from: leg(from),
 		to: leg(to),
 		amount: args.amount,
@@ -92,9 +97,10 @@ export async function createLink(args: {
 			.map((e) => amountOf(e.link.amount)),
 		toReceivedEur: existing
 			.filter((e) => e.link.toTxId === to.id)
-			.reduce((t, e) => t + allocationEur(leg(e.from), amountOf(e.link.amount)), 0)
+			.reduce((t, e) => t + allocationEur(leg(e.from), amountOf(e.link.amount)), 0),
+		toleranceEur: parseFloat(workspace?.linkToleranceEur ?? '0')
 	});
-	if (problem) throw new LinkError(problem);
+	if ('error' in plan) throw new LinkError(plan.error);
 
 	return db.transaction(async (tx) => {
 		const [link] = await tx
@@ -104,7 +110,7 @@ export async function createLink(args: {
 				fromTxId: from.id,
 				toTxId: to.id,
 				type: args.type,
-				amount: args.amount === null ? null : args.amount.toFixed(4),
+				amount: plan.amount === null ? null : plan.amount.toFixed(4),
 				createdById: args.userId
 			})
 			.returning();
@@ -113,7 +119,7 @@ export async function createLink(args: {
 				.update(transactions)
 				.set({ isTransfer: false, updatedAt: new Date() })
 				.where(eq(transactions.id, from.id));
-		return link;
+		return { ...link, leftoverEur: plan.leftoverEur };
 	});
 }
 

@@ -4,7 +4,7 @@
  *
  * Run: TSX_TSCONFIG_PATH=tests/_shims/tsconfig.tsx.json npx tsx tests/transaction_links/run.ts
  */
-import { allocationEur, netEur, validateNewLink } from '../../src/lib/links.js';
+import { allocationEur, netEur, planLink, type LinkPlan } from '../../src/lib/links.js';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
@@ -56,10 +56,19 @@ check(
 );
 
 console.log('\n── validation ─────────────────────────────────────────────────');
-const ok = (a: Parameters<typeof validateNewLink>[0]) => validateNewLink(a) === null;
+type Args = Parameters<typeof planLink>[0];
+const plan = (a: Omit<Args, 'toleranceEur'> & { toleranceEur?: number }): LinkPlan =>
+	planLink({ toleranceEur: 1, ...a });
+const ok = (a: Parameters<typeof plan>[0]) => !('error' in plan(a));
 check(
 	'simple full link',
 	ok({ from: eur(20), to: eur(-60), amount: null, fromGiven: [], toReceivedEur: 0 })
+);
+check(
+	'a full link stores null (all of it)',
+	JSON.stringify(
+		plan({ from: eur(20), to: eur(-60), amount: null, fromGiven: [], toReceivedEur: 0 })
+	) === JSON.stringify({ amount: null, leftoverEur: 0 })
 );
 check(
 	'from must be an inflow',
@@ -86,12 +95,95 @@ check(
 	!ok({ from: eur(300), to: eur(-200), amount: 150, fromGiven: [200], toReceivedEur: 0 })
 );
 check(
-	'paying back more than the cost refused',
-	!ok({ from: eur(50), to: eur(-60), amount: null, fromGiven: [], toReceivedEur: 20 })
-);
-check(
 	'paying back exactly the cost is fine',
 	ok({ from: eur(40), to: eur(-60), amount: null, fromGiven: [], toReceivedEur: 20 })
+);
+check(
+	'three friends × 50 on 200: the third still fits',
+	ok({ from: eur(50), to: eur(-200), amount: null, fromGiven: [], toReceivedEur: 100 })
+);
+
+console.log('\n── payback tolerance ──────────────────────────────────────────');
+const wellhub = plan({
+	from: eur(67),
+	to: eur(-66.99),
+	amount: null,
+	fromGiven: [],
+	toReceivedEur: 0
+});
+check(
+	'67 for a 66.99 expense: capped at 66.99, 0.01 left on the payback',
+	JSON.stringify(wellhub) === JSON.stringify({ amount: 66.99, leftoverEur: 0.01 }),
+	JSON.stringify(wellhub)
+);
+check(
+	'capped expense nets to exactly 0',
+	'amount' in wellhub &&
+		close(netEur(eur(-66.99), [{ from: eur(67), amount: wellhub.amount }], []), 0)
+);
+check(
+	'the payback keeps the cent',
+	'amount' in wellhub && close(netEur(eur(67), [], [{ amount: wellhub.amount }]), 0.01)
+);
+check(
+	'a typed amount slightly above the cost is capped too',
+	JSON.stringify(
+		plan({ from: eur(67), to: eur(-66.99), amount: 67, fromGiven: [], toReceivedEur: 0 })
+	) === JSON.stringify({ amount: 66.99, leftoverEur: 0.01 })
+);
+check(
+	'beyond the tolerance is refused',
+	!ok({ from: eur(80), to: eur(-66.99), amount: null, fromGiven: [], toReceivedEur: 0 })
+);
+check(
+	'a wider workspace tolerance accepts it',
+	ok({
+		from: eur(80),
+		to: eur(-66.99),
+		amount: null,
+		fromGiven: [],
+		toReceivedEur: 0,
+		toleranceEur: 20
+	})
+);
+check(
+	'tolerance 0 refuses even one cent',
+	!ok({
+		from: eur(67),
+		to: eur(-66.99),
+		amount: null,
+		fromGiven: [],
+		toReceivedEur: 0,
+		toleranceEur: 0
+	})
+);
+check(
+	'an expense already paid back in full refuses more',
+	!ok({ from: eur(5), to: eur(-60), amount: null, fromGiven: [], toReceivedEur: 60 })
+);
+const sekCap = plan({
+	from: { amount: 1000, eur: 90 },
+	to: eur(-89.5),
+	amount: null,
+	fromGiven: [],
+	toReceivedEur: 0
+});
+check(
+	'cross-currency cap is stored in the payback currency',
+	'amount' in sekCap && close(sekCap.amount ?? 0, 994.4444) && close(sekCap.leftoverEur, 0.5),
+	JSON.stringify(sekCap)
+);
+const rest = plan({
+	from: eur(300),
+	to: eur(-120),
+	amount: null,
+	fromGiven: [200],
+	toReceivedEur: 0
+});
+check(
+	'empty amount on a partly used payment stores what is left, not null',
+	JSON.stringify(rest) === JSON.stringify({ amount: 100, leftoverEur: 0 }),
+	JSON.stringify(rest)
 );
 
 console.log(failures === 0 ? '\n✓ all passed' : `\n✗ ${failures} failed`);

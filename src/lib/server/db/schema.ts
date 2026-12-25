@@ -75,6 +75,11 @@ export const workspaces = coreSchema.table('workspaces', {
 	name: text('name').notNull(),
 	// ownerId references auth.user.id — enforced at app layer (cross-schema)
 	ownerId: text('owner_id').notNull(),
+	// Payback tolerance (EUR) for transaction links: a payback larger than what's left of the
+	// expense by up to this much is capped instead of refused. Settings → Links.
+	linkToleranceEur: numeric('link_tolerance_eur', { precision: 10, scale: 2 })
+		.default('1.00')
+		.notNull(),
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 

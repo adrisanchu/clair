@@ -1,0 +1,1 @@
+ALTER TABLE "core"."workspaces" ADD COLUMN "link_tolerance_eur" numeric(10, 2) DEFAULT '1.00' NOT NULL;

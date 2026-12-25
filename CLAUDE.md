@@ -390,8 +390,12 @@ An inflow that pays back an outflow — a friend's Bizum for a shared dinner, a 
   `amount` = part of `from` in its currency (null = all). Same or different account, any currency,
   many-to-many (one transfer can cover a dinner and two taxis).
 - Netting (`netEur()` in `$lib/links.ts`, SQL twin `linkNettingSql`): `to` counts `eur + Σ received`,
-  `from` counts `eur − Σ given`; allocations are valued at `from`'s own EUR rate. Validation
-  (`validateNewLink`): `from` can't give more than it has, `to` never flips sign.
+  `from` counts `eur − Σ given`; allocations are valued at `from`'s own EUR rate. `planLink()`
+  decides what a new link stores: `from` can't give more than it has left, `to` never flips sign.
+- **Payback tolerance** (`workspaces.link_tolerance_eur`, default 1 €, Settings → Links): a payback
+  larger than what's left of the expense by up to this much is capped at the expense's cost, the
+  difference staying on the payback (66,99 € fee, 67 € back → fee 0, payback +0,01). Beyond it the
+  link is refused. An empty amount on a partly used payment stores what's left, never null.
 - Linking an orphan `isTransfer` inflow clears its flag. Linked transfer/conversion legs and opening
   balances can't be linked. A link's other side on an account the viewer can't see is shown masked.
 - These replace #48's planned `settlement` groups; cost groups stay a plain label.

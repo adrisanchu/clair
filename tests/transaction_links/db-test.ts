@@ -28,7 +28,15 @@ const { createLink, deleteLink, listLinks } =
 
 const client = postgres(DATABASE_URL);
 const schema = await import('../../src/lib/server/db/schema.js');
-const { transactions, bankAccounts, bankAccountMembers, categories, authUser } = schema;
+const {
+	transactions,
+	bankAccounts,
+	bankAccountMembers,
+	categories,
+	authUser,
+	workspaces,
+	transactionLinks
+} = schema;
 const db = drizzle(client, { schema });
 
 let failures = 0;
@@ -214,6 +222,51 @@ try {
 			})
 		)
 	);
+
+	// ── E2. Partly used payment, empty amount ───────────────────────────────
+	console.log('\n── E2. empty amount on a partly used payment ─────────────────');
+	// big (300) already gave 200 + 50: an empty amount must store the 50 left, not "all of it".
+	const extra2 = await row(other, -80, 'Y', { category: `${P}Taxi` });
+	const leftLink = await link(big, extra2);
+	check('stores the 50 left', leftLink.amount === '50.0000', String(leftLink.amount));
+	const bigView = await listLinks(big, [...accountIds]);
+	check(
+		'the 300 transfer is fully allocated, never double counted',
+		close(bigView.netEur, 0),
+		String(bigView.netEur)
+	);
+
+	// ── G. Payback tolerance ────────────────────────────────────────────────
+	console.log('\n── G. payback tolerance (workspace setting) ──────────────────');
+	const ws = await db.query.workspaces.findFirst({ where: eq(workspaces.id, workspaceId) });
+	check('default tolerance is 1 €', ws?.linkToleranceEur === '1.00', String(ws?.linkToleranceEur));
+	const fee = await row(joint, -66.99, 'WELLHUB FRIEND 2', { category: `${P}Gym` });
+	const rounded = await row(joint, 67, 'TRANSFERENCIA FRIEND 2', { isTransfer: true });
+	const capped = await link(rounded, fee);
+	check(
+		'67 for 66.99 is linked, capped at 66.99',
+		capped.amount === '66.9900',
+		String(capped.amount)
+	);
+	check('0.01 reported as left on the payback', close(capped.leftoverEur, 0.01));
+	const feeView = await listLinks(fee, accessibleIds);
+	check('the fee nets to 0', close(feeView.netEur, 0), String(feeView.netEur));
+	const paybackView = await listLinks(rounded, accessibleIds);
+	check('the payback keeps 0.01', close(paybackView.netEur, 0.01), String(paybackView.netEur));
+
+	await db.delete(transactionLinks).where(eq(transactionLinks.id, capped.id));
+	await db
+		.update(workspaces)
+		.set({ linkToleranceEur: '0.00' })
+		.where(eq(workspaces.id, workspaceId));
+	try {
+		check('tolerance 0 refuses the extra cent', await refused(() => link(rounded, fee)));
+	} finally {
+		await db
+			.update(workspaces)
+			.set({ linkToleranceEur: '1.00' })
+			.where(eq(workspaces.id, workspaceId));
+	}
 
 	// ── F. listLinks + delete ───────────────────────────────────────────────
 	console.log('\n── F. list and delete ────────────────────────────────────────');

@@ -176,6 +176,13 @@
       "when": 1798161293669,
       "tag": "0025_transaction_links",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798212994127,
+      "tag": "0026_link_tolerance",
+      "breakpoints": true
     }
   ]
 }

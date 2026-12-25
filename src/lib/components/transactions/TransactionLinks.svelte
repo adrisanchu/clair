@@ -106,7 +106,13 @@
 				})
 			});
 			if (!res.ok) throw new Error((await res.json().catch(() => null))?.message ?? res.statusText);
-			toast.success('Linked');
+			const { leftoverEur } = await res.json();
+			// Capped within the workspace's payback tolerance: say so, never adjust silently.
+			toast.success(
+				leftoverEur > 0
+					? `Linked up to the expense's cost · ${leftoverEur.toFixed(2)} € stays on the payback`
+					: 'Linked'
+			);
 			picking = false;
 			selected = null;
 			partAmount = '';
@@ -277,8 +283,9 @@
 						</div>
 					</div>
 					<p class="text-[11px] text-text-tertiary">
-						Leave the amount empty when all of the incoming money is for this. Use a part when one
-						payment covers several expenses.
+						Leave the amount empty when all of the incoming money is for this; a small difference
+						(within the payback tolerance in Settings → Links) is fine. Use a part when one payment
+						covers several expenses.
 					</p>
 				{/if}
 				<div class="flex justify-end gap-2">
