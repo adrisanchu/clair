@@ -180,16 +180,69 @@ export interface InsightsWindow {
 }
 
 /**
+ * Whose view a report takes. `household`: every accessible account at face value (the workspace's
+ * money). `me`: each row weighted by the user's share of it (joint accounts, per-transaction
+ * shares), so a partner's account that is merely visible counts for nothing.
+ */
+export type Lens = { kind: 'household' } | { kind: 'me'; userId: string };
+export const HOUSEHOLD: Lens = { kind: 'household' };
+
+/**
+ * A user's share of the current `transactions` row — the SQL twin of `effectiveShare()` in
+ * $lib/shares.ts: the transaction's own shares (that user's, else 0), else the account's members
+ * (explicit share, or 1/n), a non-member 0, else 100% the owner's when the account has no members.
+ */
+export function effectiveShareSql(userId: string) {
+	return sql<string>`(CASE
+		WHEN EXISTS (SELECT 1 FROM "core"."transaction_shares" ts WHERE ts.transaction_id = ${transactions.id})
+			THEN COALESCE((SELECT ts.share FROM "core"."transaction_shares" ts
+			               WHERE ts.transaction_id = ${transactions.id} AND ts.user_id = ${userId}), 0)
+		WHEN EXISTS (SELECT 1 FROM "core"."bank_account_members" m WHERE m.bank_account_id = ${transactions.bankAccountId})
+			THEN COALESCE((SELECT COALESCE(m.share, 1.0 / (SELECT count(*) FROM "core"."bank_account_members" m2
+			                                              WHERE m2.bank_account_id = m.bank_account_id))
+			               FROM "core"."bank_account_members" m
+			               WHERE m.bank_account_id = ${transactions.bankAccountId} AND m.user_id = ${userId}), 0)
+		WHEN (SELECT ba.owner_user_id FROM "core"."bank_accounts" ba WHERE ba.id = ${transactions.bankAccountId}) = ${userId}
+			THEN 1
+		ELSE 0
+	END)::numeric`;
+}
+
+/** A row's EUR value at face value: `amount` when already EUR, else the converted `amountEur`. */
+const rowEurSql = sql<string>`(CASE WHEN ${transactions.currency} = ${PRIMARY_CURRENCY} THEN ${transactions.amount}::numeric ELSE ${transactions.amountEur}::numeric END)`;
+
+/**
+ * The EUR value a report counts for the current row under a lens. One place for every spending
+ * and income aggregation, so the views can't disagree. Balances never use it: they read `amount`.
+ */
+export function reportedEurSql(lens: Lens = HOUSEHOLD) {
+	return lens.kind === 'me'
+		? sql<string>`(${rowEurSql} * ${effectiveShareSql(lens.userId)})`
+		: rowEurSql;
+}
+
+/** Signed EUR sum of `reportedEurSql` over the grouped rows. */
+function reportedSumSql(lens: Lens = HOUSEHOLD) {
+	return sql<string>`SUM(${reportedEurSql(lens)})`;
+}
+
+/**
  * Standard reporting predicate shared by every insights aggregation: only posted,
  * non-transfer, non-opening-balance rows on accessible accounts, within the window.
  */
-function insightsFilters(accessibleIds: string[], window: InsightsWindow = {}) {
+function insightsFilters(
+	accessibleIds: string[],
+	window: InsightsWindow = {},
+	lens: Lens = HOUSEHOLD
+) {
 	const clauses = [
 		inArray(transactions.bankAccountId, accessibleIds),
 		...excludeMovements,
 		eq(transactions.isOpeningBalance, false),
 		eq(transactions.status, 'posted')
 	];
+	// Rows that are none of the user's money drop out rather than counting as 0.
+	if (lens.kind === 'me') clauses.push(sql`${effectiveShareSql(lens.userId)} > 0`);
 	if (window.start) clauses.push(gte(transactions.accountingDate, window.start));
 	if (window.end) clauses.push(lte(transactions.accountingDate, window.end));
 	return and(...clauses);
@@ -238,15 +291,14 @@ export async function queryNetInvested(accountIds: string[]): Promise<Map<string
 
 export async function queryCategoryBreakdown(
 	accessibleIds: string[],
-	opts: InsightsWindow & { costGroup?: string } = {}
+	opts: InsightsWindow & { costGroup?: string; lens?: Lens } = {}
 ): Promise<BreakdownSum[]> {
 	if (accessibleIds.length === 0) return [];
-	const where = opts.costGroup
-		? and(insightsFilters(accessibleIds, opts), eq(transactions.costGroup, opts.costGroup))
-		: insightsFilters(accessibleIds, opts);
+	const filters = insightsFilters(accessibleIds, opts, opts.lens);
+	const where = opts.costGroup ? and(filters, eq(transactions.costGroup, opts.costGroup)) : filters;
 
 	const rows = await db
-		.select({ label: effectiveCategorySql, net: eurSumSql })
+		.select({ label: effectiveCategorySql, net: reportedSumSql(opts.lens) })
 		.from(transactions)
 		.where(where)
 		.groupBy(effectiveCategorySql);
@@ -263,7 +315,8 @@ export async function queryBreakdownTimeSeries(
 	accessibleIds: string[],
 	dimension: 'category' | 'costGroup',
 	granularity: Granularity = 'month',
-	window: InsightsWindow = {}
+	window: InsightsWindow = {},
+	lens: Lens = HOUSEHOLD
 ): Promise<BreakdownTimeSum[]> {
 	if (accessibleIds.length === 0) return [];
 
@@ -273,9 +326,9 @@ export async function queryBreakdownTimeSeries(
 	const labelExpr = dimension === 'costGroup' ? transactions.costGroup : effectiveCategorySql;
 
 	const rows = await db
-		.select({ bucket: bucketExpr, label: labelExpr, net: eurSumSql })
+		.select({ bucket: bucketExpr, label: labelExpr, net: reportedSumSql(lens) })
 		.from(transactions)
-		.where(insightsFilters(accessibleIds, window))
+		.where(insightsFilters(accessibleIds, window, lens))
 		.groupBy(bucketExpr, labelExpr)
 		.orderBy(bucketExpr);
 
