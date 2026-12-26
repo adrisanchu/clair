@@ -357,7 +357,31 @@ export async function queryBreakdownTimeSeries(
 	return rows.map((r) => ({ bucket: r.bucket, label: r.label, net: parseFloat(r.net ?? '0') }));
 }
 
-export type TxFilter = 'all' | 'expenses' | 'transfers' | 'review' | 'untagged';
+export const TX_FILTERS = [
+	'all',
+	'expenses',
+	'income',
+	'investments',
+	'transfers',
+	'review',
+	'untagged'
+] as const;
+export type TxFilter = (typeof TX_FILTERS)[number];
+
+/** Parse a `?filter=` value; anything unknown shows every row. */
+export function parseTxFilter(value: string | null): TxFilter {
+	return (TX_FILTERS as readonly string[]).includes(value ?? '') ? (value as TxFilter) : 'all';
+}
+
+/**
+ * Rows of one reporting kind, as the Income / Investments tabs list them: posted, not a
+ * movement (transfer or conversion leg) and not the opening balance. Either sign, so a
+ * dividend reversal sits next to its dividend and a fund sale next to its purchase.
+ * One fragment for both the tab's rows and its count, so they can't drift apart.
+ */
+function kindRowsSql(kind: 'income' | 'investment') {
+	return sql`(${effectiveKindSql} = ${sql.raw(`'${kind}'`)} AND NOT ${transactions.isTransfer} AND ${transactions.conversionCounterpartId} IS NULL AND NOT ${transactions.isOpeningBalance} AND ${transactions.status} = 'posted')`;
+}
 
 /** Restrict the ledger to the rows a single CSV upload inserted / updated / duplicated. */
 export type UploadOutcomeFilter = 'inserted' | 'updated' | 'duplicate';
@@ -438,7 +462,7 @@ export interface TxLinkSummary {
 export interface TxQueryResult {
 	rows: TxRow[];
 	total: number;
-	counts: { all: number; expenses: number; transfers: number; review: number; untagged: number };
+	counts: Record<TxFilter, number>;
 	page: number;
 	limit: number;
 }
@@ -533,7 +557,15 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 		return {
 			rows: [],
 			total: 0,
-			counts: { all: 0, expenses: 0, transfers: 0, review: 0, untagged: 0 },
+			counts: {
+				all: 0,
+				expenses: 0,
+				income: 0,
+				investments: 0,
+				transfers: 0,
+				review: 0,
+				untagged: 0
+			},
 			page: 1,
 			limit
 		};
@@ -579,13 +611,17 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 					eq(transactions.isOpeningBalance, false),
 					eq(transactions.status, 'posted')
 				)
-			: filter === 'transfers'
-				? eq(transactions.isTransfer, true)
-				: filter === 'review'
-					? eq(transactions.status, 'review')
-					: filter === 'untagged'
-						? untaggedCondition
-						: undefined;
+			: filter === 'income'
+				? kindRowsSql('income')
+				: filter === 'investments'
+					? kindRowsSql('investment')
+					: filter === 'transfers'
+						? eq(transactions.isTransfer, true)
+						: filter === 'review'
+							? eq(transactions.status, 'review')
+							: filter === 'untagged'
+								? untaggedCondition
+								: undefined;
 
 	const pattern = `%${q.trim()}%`;
 	const searchCondition = q.trim()
@@ -673,6 +709,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 				allWithOpening: sql<number>`COUNT(*)::int`,
 				// Same rule as the 'expenses' filter above (incl. the expense-kind check).
 				expenses: sql<number>`COUNT(*) FILTER (WHERE ${transactions.amount}::numeric < 0 AND ${effectiveKindSql} = 'expense' AND NOT ${transactions.isTransfer} AND ${transactions.conversionCounterpartId} IS NULL AND NOT ${transactions.isOpeningBalance} AND ${transactions.status} = 'posted')::int`,
+				income: sql<number>`COUNT(*) FILTER (WHERE ${kindRowsSql('income')})::int`,
+				investments: sql<number>`COUNT(*) FILTER (WHERE ${kindRowsSql('investment')})::int`,
 				transfers: sql<number>`COUNT(*) FILTER (WHERE ${transactions.isTransfer})::int`,
 				review: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'review')::int`,
 				untagged: sql<number>`COUNT(*) FILTER (WHERE ${untaggedCondition})::int`
@@ -684,6 +722,8 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 	const counts = {
 		all: countsResult[0]?.all ?? 0,
 		expenses: countsResult[0]?.expenses ?? 0,
+		income: countsResult[0]?.income ?? 0,
+		investments: countsResult[0]?.investments ?? 0,
 		transfers: countsResult[0]?.transfers ?? 0,
 		review: countsResult[0]?.review ?? 0,
 		untagged: countsResult[0]?.untagged ?? 0
@@ -691,16 +731,7 @@ export async function queryTransactions(params: TxQueryParams): Promise<TxQueryR
 
 	// For 'all', use allWithOpening so pagination math is accurate when the
 	// opening balance row is visible in the table.
-	const total =
-		filter === 'all'
-			? (countsResult[0]?.allWithOpening ?? 0)
-			: filter === 'expenses'
-				? counts.expenses
-				: filter === 'transfers'
-					? counts.transfers
-					: filter === 'review'
-						? counts.review
-						: counts.untagged;
+	const total = filter === 'all' ? (countsResult[0]?.allWithOpening ?? 0) : counts[filter];
 
 	return {
 		rows: rows.map(({ linkedIds, linkNetEur, ...r }) => ({

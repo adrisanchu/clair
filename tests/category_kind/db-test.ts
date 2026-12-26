@@ -7,6 +7,8 @@
  *     a fund purchase in an investment category (or an inheriting subcategory) is not an
  *     expense; an uncategorised or unmapped negative row still is.
  *  C. queryNetInvested: per-account purchases − sales of investment-kind rows (cost basis).
+ *  D. The "Income" / "Investments" tabs list rows of that kind (either sign), leave out
+ *     movements, and their tab counts match the lists.
  *
  * Creates its own categories + account in the seeded test workspace and removes them after.
  *
@@ -73,9 +75,10 @@ try {
 	created.push(`${P}Investments`);
 	await db.insert(categories).values([
 		{ workspaceId, name: `${P}Funds`, color: '#000000', kind: null, parentId: inv.id },
-		{ workspaceId, name: `${P}Groceries`, color: '#000000', kind: 'expense' }
+		{ workspaceId, name: `${P}Groceries`, color: '#000000', kind: 'expense' },
+		{ workspaceId, name: `${P}Salary`, color: '#000000', kind: 'income' }
 	]);
-	created.push(`${P}Funds`, `${P}Groceries`);
+	created.push(`${P}Funds`, `${P}Groceries`, `${P}Salary`);
 
 	const [account] = await db
 		.insert(bankAccounts)
@@ -91,7 +94,11 @@ try {
 		.returning({ id: bankAccounts.id });
 	accountId = account.id;
 
-	const tx = (description: string, amount: number, cats: { override?: string; ai?: string } = {}) => ({
+	const tx = (
+		description: string,
+		amount: number,
+		cats: { override?: string; ai?: string; isTransfer?: boolean } = {}
+	) => ({
 		bankAccountId: account.id,
 		accountingDate: new Date('2026-06-01'),
 		amount: amount.toFixed(4),
@@ -104,7 +111,8 @@ try {
 		payerUserId: user.id,
 		syncSource: 'csv_upload' as const,
 		categoryOverride: cats.override ?? null,
-		categoryAI: cats.ai ?? null
+		categoryAI: cats.ai ?? null,
+		isTransfer: cats.isTransfer ?? false
 	});
 	await db.insert(transactions).values([
 		tx('FUND BUY (parent investment)', -1000, { override: `${P}Investments` }),
@@ -112,7 +120,10 @@ try {
 		tx('SUPERMARKET', -42.5, { override: `${P}Groceries` }),
 		tx('NO CATEGORY', -7),
 		tx('UNMAPPED LABEL', -3, { ai: `${P}NotARealCategory` }),
-		tx('DIVIDEND', 8.9, { override: `${P}Investments` })
+		tx('DIVIDEND', 8.9, { override: `${P}Investments` }),
+		tx('PAYSLIP', 2000, { override: `${P}Salary` }),
+		tx('SALARY REVERSAL', -50, { override: `${P}Salary` }),
+		tx('FLAGGED TRANSFER', 300, { override: `${P}Salary`, isTransfer: true })
 	]);
 
 	const result = await queryTransactions({
@@ -126,7 +137,7 @@ try {
 		descs.join(', ')
 	);
 	check('Expenses tab count matches the list', result.counts.expenses === 3, `count=${result.counts.expenses}`);
-	check('"All" still lists every row', result.counts.all === 6, `all=${result.counts.all}`);
+	check('"All" still lists every row', result.counts.all === 9, `all=${result.counts.all}`);
 
 	// ── C. Net invested per account ─────────────────────────────────────────
 	console.log('\n── C. net invested per account ──────────────────────────────');
@@ -141,6 +152,32 @@ try {
 	check(
 		'accounts with no investment rows are absent',
 		(await queryNetInvested(['00000000-0000-0000-0000-000000000000'])).size === 0
+	);
+
+	// ── D. Income / Investments tabs ────────────────────────────────────────
+	console.log('\n── D. Income and Investments tabs ───────────────────────────');
+	const income = await queryTransactions({ accessibleIds: [account.id], filter: 'income' });
+	const incomeDescs = income.rows.map((r) => r.description).sort();
+	check(
+		'Income lists income-kind rows of either sign, not transfers',
+		JSON.stringify(incomeDescs) === JSON.stringify(['PAYSLIP', 'SALARY REVERSAL']),
+		incomeDescs.join(', ')
+	);
+	check('Income tab count matches the list', income.counts.income === 2, `count=${income.counts.income}`);
+	check('Income total drives pagination', income.total === 2, `total=${income.total}`);
+
+	const investments = await queryTransactions({ accessibleIds: [account.id], filter: 'investments' });
+	const invDescs = investments.rows.map((r) => r.description).sort();
+	check(
+		'Investments lists purchases and sales (parent and inheriting subcategory)',
+		JSON.stringify(invDescs) ===
+			JSON.stringify(['DIVIDEND', 'FUND BUY (inheriting sub)', 'FUND BUY (parent investment)']),
+		invDescs.join(', ')
+	);
+	check(
+		'Investments tab count matches the list',
+		investments.counts.investments === 3,
+		`count=${investments.counts.investments}`
 	);
 } finally {
 	if (accountId) {

@@ -6,7 +6,7 @@ import { bankAccounts, categories, costGroups } from '$lib/server/db/schema.js';
 import { getFullAccessAccountIds } from '$lib/server/db/access.js';
 import {
 	queryTransactions,
-	type TxFilter,
+	parseTxFilter,
 	type UploadOutcomeFilter
 } from '$lib/server/db/queries.js';
 
@@ -34,7 +34,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const accountIds = url.searchParams.getAll('accountId').filter(Boolean);
 	const selectedCategories = url.searchParams.getAll('category').filter(Boolean);
 	const selectedCostGroups = url.searchParams.getAll('costGroup').filter(Boolean);
-	const filter = (url.searchParams.get('filter') ?? 'all') as TxFilter;
+	const filter = parseTxFilter(url.searchParams.get('filter'));
 	const page = Math.max(1, parseInt(url.searchParams.get('page') ?? '1'));
 
 	const uploadId = url.searchParams.get('upload') ?? undefined;

@@ -27,6 +27,8 @@
 	import TransferPairDialog from '$lib/components/transfers/TransferPairDialog.svelte';
 	import TransactionDetailSheet from '$lib/components/transactions/TransactionDetailSheet.svelte';
 	import CategorySelector from '$lib/components/CategorySelector.svelte';
+	import KindMark from '$lib/components/KindMark.svelte';
+	import type { CategoryKind } from '$lib/constants/categories';
 	import CostGroupTag from '$lib/components/CostGroupTag.svelte';
 	import AutoTagButton from '$lib/components/ai/AutoTagButton.svelte';
 	import TransactionFilters, {
@@ -180,13 +182,26 @@
 
 	// ── Tabs config ────────────────────────────────────────────────────────────
 
-	const tabs = $derived([
-		{ key: 'all', label: 'All', count: data.counts.all },
-		{ key: 'expenses', label: 'Expenses', count: data.counts.expenses },
-		{ key: 'transfers', label: 'Transfers', count: data.counts.transfers },
-		{ key: 'review', label: 'Review', count: data.counts.review },
-		{ key: 'untagged', label: 'Untagged', count: data.counts.untagged }
-	]);
+	// Income / Investments list rows by category kind. They stay hidden while empty (most
+	// workspaces have no investment categories) unless one is the active tab.
+	const tabs = $derived(
+		(
+			[
+				{ key: 'all', label: 'All', count: data.counts.all },
+				{ key: 'expenses', label: 'Expenses', count: data.counts.expenses },
+				{ key: 'income', label: 'Income', count: data.counts.income, kind: 'income' },
+				{
+					key: 'investments',
+					label: 'Investments',
+					count: data.counts.investments,
+					kind: 'investment'
+				},
+				{ key: 'transfers', label: 'Transfers', count: data.counts.transfers },
+				{ key: 'review', label: 'Review', count: data.counts.review },
+				{ key: 'untagged', label: 'Untagged', count: data.counts.untagged }
+			] as { key: string; label: string; count: number; kind?: CategoryKind }[]
+		).filter((t) => !t.kind || t.count > 0 || activeFilter === t.key)
+	);
 </script>
 
 <div class="flex h-[calc(100dvh-3rem)] flex-col overflow-hidden">
@@ -213,6 +228,9 @@
 								: 'border-border bg-transparent text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
 						)}
 					>
+						{#if tab.kind}
+							<KindMark kind={tab.kind} size={13} />
+						{/if}
 						{tab.label}
 						{#if tab.key === 'review' && tab.count > 0}
 							<span
