@@ -12,6 +12,7 @@ import {
 } from '$lib/server/db/queries.js';
 import {
 	buildCategoryBreakdown,
+	buildMoneySummary,
 	buildCostGroupDetail,
 	buildTimeSeries,
 	buildInvestmentSeries,
@@ -102,6 +103,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	// ── Transforms → final render shapes ───────────────────────────────────────
 	const donut = buildCategoryBreakdown(donutSums, catLite);
+	const summary = buildMoneySummary(donutSums, catLite);
+	// Invested only earns a place in the summary once the workspace invests at all.
+	const hasInvestmentCategories = catLite.some((c) => c.kind === 'investment');
 
 	const colorFor = (name: string) =>
 		(dimension === 'costGroup' ? groupColor.get(name) : catColor.get(name)) ?? '#6b7280';
@@ -128,6 +132,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		granularity,
 		dimension,
 		donut,
+		summary,
+		hasInvestmentCategories,
 		timeline,
 		selectedSeries,
 		costGroups: groupNames,

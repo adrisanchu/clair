@@ -25,6 +25,7 @@ import {
 	buildCostGroupDetail,
 	buildTimeSeries,
 	buildInvestmentSeries,
+	buildMoneySummary,
 	bucketStart,
 	INVESTMENT_SERIES,
 	type CategoryLite
@@ -174,6 +175,22 @@ const noInvestCats = cats.map((c) => (c.id === 'v' ? { ...c, kind: 'expense' as 
 check(
 	'returns need an investment parent (income under expense parent ≠ return)',
 	buildInvestmentSeries(tsRows, noInvestCats) === null
+);
+
+console.log('\n── buildMoneySummary ─────────────────────────────────────────');
+// Same sums as the donut test, plus a refund-heavy expense bucket.
+const summary = buildMoneySummary([...sums, { label: 'Home', net: 0 }], cats);
+check('earned = Σ income-kind (incl. returns and an income sub under an expense parent)', near(summary.earned, 2500 + 8.9 + 150), String(summary.earned));
+check('spent = the donut total', near(summary.spent, donut.total), String(summary.spent));
+check('invested = −Σ investment-kind', near(summary.invested, 1840.73), String(summary.invested));
+const allNet = sums.reduce((t, r) => t + r.net, 0);
+check('left over = Σ every net', near(summary.leftOver, allNet), String(summary.leftOver));
+check('nothing unexplained when no expense bucket is a net inflow', near(summary.other, 0), String(summary.other));
+const withRefund = buildMoneySummary([...sums, { label: 'Groceries', net: 200 }], cats);
+check(
+	'a net-inflow expense bucket shows up as "other", not as spending',
+	near(withRefund.spent, 435 - 120) && near(withRefund.other, 80),
+	`spent=${withRefund.spent} other=${withRefund.other}`
 );
 
 console.log('\n── groupCategoriesByKind ─────────────────────────────────────');

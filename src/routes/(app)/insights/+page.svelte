@@ -13,6 +13,7 @@
 	import RangeSelector from '$lib/components/insights/RangeSelector.svelte';
 	import LensToggle from '$lib/components/insights/LensToggle.svelte';
 	import Amount from '$lib/components/Amount.svelte';
+	import MoneySummary from '$lib/components/insights/MoneySummary.svelte';
 	import { INVESTMENT_SERIES, type RangeKey } from '$lib/insights.js';
 	import type { Granularity } from '$lib/server/db/queries.js';
 	import type { PageData } from './$types';
@@ -26,7 +27,10 @@
 	const shownSeries = $derived(data.timeline.series.filter((s) => selectedSet.has(s.name)));
 
 	const hasData = $derived(
-		data.donut.total > 0 || data.timeline.series.length > 0 || data.investments !== null
+		data.donut.total > 0 ||
+			data.timeline.series.length > 0 ||
+			data.investments !== null ||
+			data.summary.earned !== 0
 	);
 
 	// ── URL-param navigation ────────────────────────────────────────────────────
@@ -76,6 +80,9 @@
 			description="Upload transactions and assign categories to see your breakdown here."
 		/>
 	{:else}
+		<!-- Where the money went: one figure per category kind -->
+		<MoneySummary summary={data.summary} showInvested={data.hasInvestmentCategories} />
+
 		<!-- Donut: spending by category -->
 		<div class="mb-8">
 			<Card.Root class="border-border bg-surface shadow-sm">

@@ -183,6 +183,42 @@ export function buildCategoryBreakdown(
 	};
 }
 
+/** Where the money went over a window, one figure per kind. All amounts in EUR. */
+export interface MoneySummary {
+	/** Income-kind rows (salary, interest, dividends…), net of their reversals. */
+	earned: number;
+	/** Spending, the donut's total, so the two always agree. */
+	spent: number;
+	/** Money moved into investments: purchases − sales (negative when sales win). */
+	invested: number;
+	/** Every non-transfer flow added up: what's left after spending and investing. */
+	leftOver: number;
+	/**
+	 * The part of `leftOver` the three figures above don't explain: uncategorised inflows and
+	 * expense categories that took in more than they spent (refunds, resold items).
+	 */
+	other: number;
+}
+
+/**
+ * Earned / Spent / Invested / Left over for the summary strip, from the same per-label
+ * sums as the donut (already windowed, lens-applied and free of transfers).
+ */
+export function buildMoneySummary(sums: BreakdownSum[], categories: CategoryLite[]): MoneySummary {
+	const { byName, byId } = indexCategories(categories);
+	let earned = 0;
+	let invested = 0;
+	let leftOver = 0;
+	for (const { label, net } of sums) {
+		const { kind } = resolve(label, byName, byId);
+		if (kind === 'income') earned += net;
+		else if (kind === 'investment') invested -= net;
+		leftOver += net;
+	}
+	const spent = buildCategoryBreakdown(sums, categories).total;
+	return { earned, spent, invested, leftOver, other: leftOver - (earned - spent - invested) };
+}
+
 /**
  * Like {@link buildCategoryBreakdown} but keeps the subcategory hierarchy: each top-level
  * row carries a `children` array (subcategory spend). Child `pct` is relative to the same
