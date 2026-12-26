@@ -19,6 +19,10 @@
 		size?: number;
 		/** Show the group label ("Income", "Investments", "Spending") next to the glyph. */
 		withLabel?: boolean;
+		/** Replaces the group label (implies `withLabel`), e.g. "Counts as income". */
+		label?: string;
+		/** Replaces the default tooltip (the kind's effect). */
+		title?: string;
 		/** Draw the expense glyph too (headers, summaries). Rows leave it out. */
 		showExpense?: boolean;
 		class?: string;
@@ -27,6 +31,8 @@
 		kind,
 		size = 12,
 		withLabel = false,
+		label,
+		title,
 		showExpense = false,
 		class: className
 	}: Props = $props();
@@ -40,11 +46,11 @@
 {#if visible}
 	<span
 		class={cn('inline-flex shrink-0 items-center gap-1', className)}
-		title={CATEGORY_KIND_EFFECT[kind]}
+		title={title ?? CATEGORY_KIND_EFFECT[kind]}
 	>
 		<Icon {size} strokeWidth={2.25} aria-hidden="true" class="shrink-0" />
-		{#if withLabel}
-			<span>{CATEGORY_KIND_GROUP_LABELS[kind]}</span>
+		{#if label || withLabel}
+			<span>{label ?? CATEGORY_KIND_GROUP_LABELS[kind]}</span>
 		{:else}
 			<span class="sr-only">{CATEGORY_KIND_GROUP_LABELS[kind]}</span>
 		{/if}

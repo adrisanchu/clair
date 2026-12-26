@@ -170,9 +170,14 @@
 						</button>
 					{/each}
 				</div>
+				{#if isSubcategory && parentKind === 'investment'}
+					<p class="text-xs text-text-secondary">
+						Choose Income for dividends and interest. They appear as Returns in Insights.
+					</p>
+				{/if}
 				<p class="text-xs text-text-tertiary">
-					Expenses count as spending. Income is never spending. Investments (buying or selling
-					funds and stocks) are neither spending nor income.
+					Expenses count as spending. Income is never spending. Investments (buying or selling funds
+					and stocks) are neither spending nor income.
 				</p>
 			</div>
 

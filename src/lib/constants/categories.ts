@@ -31,6 +31,20 @@ export const CATEGORY_KIND_GROUP_LABELS: Record<CategoryKind, string> = {
 	investment: 'Investments'
 };
 
+/** One line under each group header in Settings › Categories. */
+export const CATEGORY_KIND_GROUP_DESCRIPTIONS: Record<CategoryKind, string> = {
+	expense: 'Counts in your spending.',
+	income: 'Money you earn: salary, interest, benefits.',
+	investment: 'Money moved into assets: purchases minus sales. Returns can count as income.'
+};
+
+/**
+ * Why an income subcategory under an investment category is not a mistake: that pairing is
+ * what the Investments card reads as returns (see `buildInvestmentSeries`).
+ */
+export const INVESTMENT_RETURNS_EXPLAINER =
+	'Shows in Earned and the Income tab, and as Returns in the Investments card.';
+
 /** What picking a category of this kind does to its transactions, in plain words. */
 export const CATEGORY_KIND_EFFECT: Record<CategoryKind, string> = {
 	expense: 'Counts as spending',

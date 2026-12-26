@@ -7,7 +7,12 @@
 	import CategoryRow from './CategoryRow.svelte';
 	import CategoryFormSheet from './CategoryFormSheet.svelte';
 	import KindMark from '$lib/components/KindMark.svelte';
-	import { CATEGORY_KINDS, effectiveKind, type CategoryKind } from '$lib/constants/categories';
+	import {
+		CATEGORY_KINDS,
+		CATEGORY_KIND_GROUP_DESCRIPTIONS,
+		effectiveKind,
+		type CategoryKind
+	} from '$lib/constants/categories';
 	import type { CategoryRow as CategoryRowType, CategoryReorderItem } from '$lib/types';
 
 	interface Props {
@@ -204,12 +209,15 @@
 	{:else}
 		{#each kinds as kind (kind)}
 			<section class="space-y-1.5 {kind === kinds[0] ? '' : 'pt-4'}">
-				<h3
-					class="flex items-center gap-1.5 px-1 text-xs font-semibold tracking-widest text-text-tertiary uppercase"
-				>
-					<KindMark {kind} size={12} withLabel showExpense />
-					<span class="font-mono font-normal tabular-nums">{rootsByKind[kind].length}</span>
-				</h3>
+				<div class="px-1">
+					<h3
+						class="flex items-center gap-1.5 text-xs font-semibold tracking-widest text-text-tertiary uppercase"
+					>
+						<KindMark {kind} size={12} withLabel showExpense />
+						<span class="font-mono font-normal tabular-nums">{rootsByKind[kind].length}</span>
+					</h3>
+					<p class="mt-0.5 text-xs text-text-tertiary">{CATEGORY_KIND_GROUP_DESCRIPTIONS[kind]}</p>
+				</div>
 				<div class="rounded-xl border border-border bg-surface">
 					<div
 						use:dndzone={{

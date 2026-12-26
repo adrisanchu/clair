@@ -14,7 +14,13 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { CategoryRow } from '$lib/types';
 	import KindMark from '$lib/components/KindMark.svelte';
-	import { effectiveKind, type CategoryKind } from '$lib/constants/categories.js';
+	import {
+		CATEGORY_KIND_EFFECT,
+		CATEGORY_KIND_LABELS,
+		INVESTMENT_RETURNS_EXPLAINER,
+		effectiveKind,
+		type CategoryKind
+	} from '$lib/constants/categories.js';
 
 	interface Props {
 		category: CategoryRow;
@@ -123,7 +129,10 @@
 				<KindMark
 					{kind}
 					size={11}
-					withLabel
+					label="Counts as {CATEGORY_KIND_LABELS[kind].toLowerCase()}"
+					title={kind === 'income' && parentKind === 'investment'
+						? INVESTMENT_RETURNS_EXPLAINER
+						: CATEGORY_KIND_EFFECT[kind]}
 					showExpense
 					class="ml-2 align-middle text-xs text-text-tertiary"
 				/>
