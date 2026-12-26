@@ -13,11 +13,8 @@
 	import CategoryFormSheet from './CategoryFormSheet.svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { CategoryRow } from '$lib/types';
-	import {
-		CATEGORY_KIND_LABELS,
-		effectiveKind,
-		type CategoryKind
-	} from '$lib/constants/categories.js';
+	import KindMark from '$lib/components/KindMark.svelte';
+	import { effectiveKind, type CategoryKind } from '$lib/constants/categories.js';
 
 	interface Props {
 		category: CategoryRow;
@@ -34,8 +31,10 @@
 	// How this category counts in reports. Badged only when it's notable: a non-expense
 	// top-level, or a subcategory that overrides its parent (e.g. Investments › Returns = income).
 	const kind = $derived(effectiveKind(category, { kind: parentKind }));
-	const showKindBadge = $derived(
-		isChild ? category.kind !== null && kind !== effectiveKind({ kind: parentKind }) : kind !== 'expense'
+	// The list groups top-level categories by kind, so only a subcategory that counts
+	// differently from its parent needs its own marker.
+	const showKindMark = $derived(
+		isChild && category.kind !== null && kind !== effectiveKind({ kind: parentKind })
 	);
 
 	// Keep clicks on the action buttons from being read as a drag-start by the
@@ -120,10 +119,14 @@
 			/>
 		{:else}
 			<span class="truncate text-sm font-medium text-text-primary">{category.name}</span>
-			{#if showKindBadge}
-				<span class="ml-2 rounded-sm border border-border px-1.5 py-0.5 text-xs text-text-secondary">
-					{CATEGORY_KIND_LABELS[kind]}
-				</span>
+			{#if showKindMark}
+				<KindMark
+					{kind}
+					size={11}
+					withLabel
+					showExpense
+					class="ml-2 align-middle text-xs text-text-tertiary"
+				/>
 			{/if}
 			{#if !isChild && childCount > 0}
 				<span class="ml-2 rounded-sm bg-surface-sunken px-1.5 py-0.5 text-xs text-text-tertiary">
