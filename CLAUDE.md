@@ -328,8 +328,8 @@ carry one (DB `CHECK categories_top_level_kind_chk`); a subcategory's `null` mea
   (an unlinked transfer is an orphan to pair; an investment has no counterpart to link).
 - The dashboard rolling balance does not use kinds yet (a flows chart is planned).
 - **Where the kind shows**: category pickers grouped by kind (`CategoryOptions`), a glyph on
-  income/investment chips, "Counts as…" in the transaction sheet, Income / Investments tabs
-  (`kindRowsSql`), the Insights Earned · Spent · Invested · Left over strip
+  income/investment chips, "Counts as…" in the transaction sheet, Income / Investments views
+  in the Transactions Filters panel (`kindRowsSql`), the Insights Earned · Spent · Invested · Left over strip
   (`buildMoneySummary`, Spent = the donut total) and Settings grouped by kind (drags stay
   inside a group). Shared pieces: `KindMark` (the one glyph per kind), `groupCategoriesByKind`,
   `kindOfLabel`.

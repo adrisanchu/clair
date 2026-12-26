@@ -19,7 +19,7 @@
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { PRIMARY_CURRENCY } from '$lib/currencies.js';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import NoteHint from '$lib/components/NoteHint.svelte';
 	import TransferHint from '$lib/components/TransferHint.svelte';
@@ -28,11 +28,11 @@
 	import TransactionDetailSheet from '$lib/components/transactions/TransactionDetailSheet.svelte';
 	import CategorySelector from '$lib/components/CategorySelector.svelte';
 	import KindMark from '$lib/components/KindMark.svelte';
-	import type { CategoryKind } from '$lib/constants/categories';
 	import CostGroupTag from '$lib/components/CostGroupTag.svelte';
 	import AutoTagButton from '$lib/components/ai/AutoTagButton.svelte';
 	import TransactionFilters, {
-		type TxFacetSelection
+		type TxFacetSelection,
+		type TxViewOption
 	} from '$lib/components/transactions/TransactionFilters.svelte';
 	import { cn } from '$lib/utils';
 	import type { PageData } from './$types';
@@ -104,6 +104,7 @@
 
 	function applyFacets(next: TxFacetSelection) {
 		navigate({
+			filter: next.view === 'all' ? null : next.view,
 			accountId: next.accountIds,
 			category: next.categories,
 			costGroup: next.costGroups,
@@ -130,6 +131,7 @@
 
 	const activeFilter = $derived(data.filters.filter);
 	const facetSelection = $derived<TxFacetSelection>({
+		view: activeFilter,
 		accountIds: data.filters.accountIds,
 		categories: data.filters.categories,
 		costGroups: data.filters.costGroups
@@ -180,28 +182,28 @@
 
 	const paginationPages = $derived(getPaginationPages(currentPage, totalPages));
 
-	// ── Tabs config ────────────────────────────────────────────────────────────
+	// ── Views (the "Show" choice in Filters) ───────────────────────────────────
 
 	// Income / Investments list rows by category kind. They stay hidden while empty (most
-	// workspaces have no investment categories) unless one is the active tab.
-	const tabs = $derived(
-		(
-			[
-				{ key: 'all', label: 'All', count: data.counts.all },
-				{ key: 'expenses', label: 'Expenses', count: data.counts.expenses },
-				{ key: 'income', label: 'Income', count: data.counts.income, kind: 'income' },
-				{
-					key: 'investments',
-					label: 'Investments',
-					count: data.counts.investments,
-					kind: 'investment'
-				},
-				{ key: 'transfers', label: 'Transfers', count: data.counts.transfers },
-				{ key: 'review', label: 'Review', count: data.counts.review },
-				{ key: 'untagged', label: 'Untagged', count: data.counts.untagged }
-			] as { key: string; label: string; count: number; kind?: CategoryKind }[]
-		).filter((t) => !t.kind || t.count > 0 || activeFilter === t.key)
-	);
+	// workspaces have no investment categories) unless one is the active view.
+	const views = $derived.by(() => {
+		const all: TxViewOption[] = [
+			{ key: 'all', label: 'All', count: data.counts.all },
+			{ key: 'expenses', label: 'Expenses', count: data.counts.expenses },
+			{ key: 'income', label: 'Income', count: data.counts.income, kind: 'income' },
+			{
+				key: 'investments',
+				label: 'Investments',
+				count: data.counts.investments,
+				kind: 'investment'
+			},
+			{ key: 'transfers', label: 'Transfers', count: data.counts.transfers },
+			{ key: 'review', label: 'Review', count: data.counts.review },
+			{ key: 'untagged', label: 'Untagged', count: data.counts.untagged }
+		];
+		return all.filter((v) => !v.kind || v.count > 0 || activeFilter === v.key);
+	});
+	const activeView = $derived(views.find((v) => v.key === activeFilter) ?? null);
 </script>
 
 <div class="flex h-[calc(100dvh-3rem)] flex-col overflow-hidden">
@@ -215,42 +217,18 @@
 				</p>
 			</div>
 
-			<!-- Tab filter pills — using buttonVariants for consistent base styles -->
-			<div class="flex flex-wrap items-center gap-1.5">
-				{#each tabs as tab}
+			<!-- Rows needing attention stay visible here; the views themselves live in Filters. -->
+			<div class="flex flex-wrap items-center gap-2">
+				{#if data.counts.review > 0 && activeFilter !== 'review'}
 					<button
-						onclick={() => setFilter(tab.key)}
-						class={cn(
-							buttonVariants({ size: 'sm' }),
-							'gap-1.5 rounded-full',
-							activeFilter === tab.key
-								? 'border-transparent bg-primary-500 text-white hover:bg-primary-solid-hover'
-								: 'border-border bg-transparent text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
-						)}
+						onclick={() => setFilter('review')}
+						class="flex items-center gap-1.5 rounded-full border border-danger-200 px-2.5 py-1 text-xs font-medium text-danger-600 transition-colors hover:bg-danger-50"
 					>
-						{#if tab.kind}
-							<KindMark kind={tab.kind} size={13} />
-						{/if}
-						{tab.label}
-						{#if tab.key === 'review' && tab.count > 0}
-							<span
-								class={cn(
-									'flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold',
-									activeFilter === 'review' ? 'bg-white/25 text-white' : 'bg-danger-500 text-white'
-								)}
-							>
-								{tab.count}
-							</span>
-						{:else}
-							<span class={activeFilter === tab.key ? 'text-white/75' : 'text-text-tertiary'}>
-								({tab.count})
-							</span>
-						{/if}
+						<CircleAlert size={13} />
+						{data.counts.review} to review
 					</button>
-				{/each}
-
+				{/if}
 				{#if data.aiAvailable}
-					<span class="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true"></span>
 					<AutoTagButton total={data.untagged.total} />
 				{/if}
 			</div>
@@ -281,14 +259,34 @@
 			/>
 		</div>
 
-		<!-- Accounts / categories / cost groups — popover with multi-select lists -->
+		<!-- Which rows to show + accounts / categories / cost groups -->
 		<TransactionFilters
+			{views}
 			accounts={data.accounts}
 			categories={data.categories}
 			costGroups={data.costGroups}
 			selected={facetSelection}
 			onapply={applyFacets}
 		/>
+
+		<!-- The view in use, removable in one tap (it's otherwise only inside Filters) -->
+		{#if activeView && activeView.key !== 'all'}
+			<span
+				class="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary-300 bg-primary-50 pr-1 pl-3 text-xs font-medium text-primary-600"
+			>
+				{#if activeView.kind}
+					<KindMark kind={activeView.kind} size={12} />
+				{/if}
+				{activeView.label}
+				<button
+					onclick={() => setFilter('all')}
+					class="flex h-6 w-6 items-center justify-center rounded-full hover:bg-primary-100"
+					aria-label="Show all transactions"
+				>
+					<X size={12} />
+				</button>
+			</span>
+		{/if}
 
 		<!-- Clear filters — shadcn Button -->
 		{#if hasFilters}
