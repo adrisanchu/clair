@@ -35,7 +35,7 @@ with user data without explicit consent.
 | Database   | PostgreSQL via Docker Compose (local) / Neon (prod)              |
 | ORM        | Drizzle ORM (`drizzle-orm` + `postgres` driver)                  |
 | AI         | Anthropic Claude Haiku — Phase 5 only                            |
-| Email      | Resend — invites (planned, not wired up yet)                     |
+| Email      | Resend — workspace invites (`server/email.ts`)                   |
 | Deploy     | Vercel (SvelteKit adapter)                                       |
 
 ## Critical: Svelte 5 / SvelteKit Patterns
@@ -100,6 +100,9 @@ const { data: session } = authClient.useSession();
 | `src/lib/shares.ts`                | `effectiveShare()` — whose money a row is (joint accounts); SQL twin `effectiveShareSql` |
 | `src/lib/links.ts`                 | `netEur()` — transaction-link netting; SQL twin `linkNettingSql` (both used by `reportedEurSql`) |
 | `src/lib/server/recurring-streams.ts` | Pure recurring-inflow detection (#91); DB side in `recurring-stream-detector.ts` |
+| `src/lib/server/workspaces.ts`     | Membership: `isOwner(locals)`, active workspace, create/switch/rename, remove member, delete |
+| `src/lib/server/invites.ts`        | Workspace invites (#22): create, revoke, accept; the sign-up gate's lookup |
+| `src/lib/server/email.ts`          | Resend email (`sendEmail`, `sendInviteEmail`); prints to the console without a key |
 
 ## Better Auth Patterns
 
@@ -224,8 +227,8 @@ ORIGIN="http://localhost:5173"
 BETTER_AUTH_SECRET="..."        # 32+ chars, generate with: openssl rand -base64 32
 BETTER_AUTH_URL="http://localhost:5173"
 ANTHROPIC_API_KEY="sk-ant-..."  # optional — AI tagging skips gracefully without it
-RESEND_API_KEY="re_..."         # for email invites (not used yet)
-EMAIL_FROM="noreply@clair.app"
+RESEND_API_KEY="re_..."         # optional: invites print to the console without it; empty in .env.test
+EMAIL_FROM="Clair <onboarding@resend.dev>"   # test sender: only reaches the Resend account's email
 ```
 
 ## Route Structure
@@ -233,7 +236,8 @@ EMAIL_FROM="noreply@clair.app"
 ```
 src/routes/
 ├── (auth)/              ← public routes
-│   └── login/              (invite/[token]/ is planned: issue #22)
+│   ├── login/              (?next= returns to a same-origin path)
+│   └── invite/[token]/     (join a workspace; create an account or sign in)
 ├── (app)/               ← protected layout
 │   ├── +layout.server.ts   ← if (!locals.user) redirect('/login')
 │   ├── dashboard/
@@ -243,7 +247,9 @@ src/routes/
 │   ├── insights/
 │   ├── upload/
 │   ├── export/
-│   └── settings/
+│   ├── settings/        ← the workspace's data rules: categories, cost groups, links
+│   ├── workspace/       ← the active workspace: name, members, invites, delete
+│   └── account/         ← the person: name, password, theme, sessions
 └── api/                 ← always check locals.user at the top of every handler
 ```
 
@@ -251,10 +257,12 @@ src/routes/
 
 - **`auth.schema.ts`** (auto-generated): `user`, `session`, `account`, `verification`
 - **`schema.ts`** (business tables): `workspaces`, `bankAccounts`, `transactions`, etc. — re-exports auth schema
+- Who belongs where: `workspace_members` (role per workspace) + `invites` (pending, hashed tokens)
 - Whose money: `bank_account_members` (account split) + `transaction_shares` (per-transaction override);
   relations between rows: `transaction_links` (paybacks/refunds); income detection: `recurring_streams`
 - All business tables reference `user.id` (from auth schema — singular, not plural)
-- Custom user fields (`workspaceId`, `role`) live in `auth.ts` → `user.additionalFields`
+- Custom user field `workspaceId` (the workspace the user has open) lives in `auth.ts` → `user.additionalFields`;
+  membership and role are in `core.workspace_members`, not on the user
 - Never put `passwordHash` on the user table — Better Auth stores passwords in the `account` table
 
 ## Design System
@@ -289,16 +297,17 @@ row 15, negative debits). `bbva_es` is not yet built.
 
 | Phase | Description                                                | Status       |
 | ----- | ---------------------------------------------------------- | ------------ |
-| 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Partial** — all but the invite flow (#22): only the `invites` table exists |
+| 1     | Scaffold, Docker, schema, Better Auth, login, invite, seed | **Complete** — invites by email (#22), sign-up only by invite |
 | 2     | Bank account CRUD + `visibility` sharing model             | **Complete** |
 | 3a–d  | CSV parsers + full upload pipeline (dedup, balance, enrich)| **Partial** — pipeline done; `revolut_eu`, `bankinter_es`, `caixabank_es`, `myinvestor_es`, `traderepublic`, `pluxee_es` parsers exist (no BBVA) |
 | 4     | Transaction list + detail panel + transfer linking         | **Complete** |
 | 5     | AI tagging via Claude Haiku                                | **Complete** — `ai/tagger.ts` + `ai/auto-tag.ts` |
 | 6     | CSV export                                                 | **Complete** |
-| 7     | Settings, upload history, mobile polish, empty states      | In progress — upload history and empty states done; Settings lacks the CSV columns, members and account tabs (#13) |
+| 7     | Settings, upload history, mobile polish, empty states      | In progress — upload history and empty states done; members and account live in /workspace and /account; CSV columns tab missing (#13) |
 | —     | Multi-currency (FX conversions, EUR-unified reporting)     | **Complete** — `currency-converter.ts`, `currency_conversions` |
 | —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **complete** as transaction links |
 | —     | Joint accounts + Me / Household lens; recurring income streams (#91) | **Complete** — `bank_account_members`, `transaction_shares`, `recurring_streams` |
+| —     | Workspaces: several per user, switcher, admin page, invites | **Complete** — `workspace_members`, `/workspace`, `/account` |
 
 ## Design Decisions
 
@@ -412,6 +421,30 @@ An inflow that pays back an outflow — a friend's Bizum for a shared dinner, a 
   the same `reportedEurSql`. `LinkHint` (green badge, ring = share settled) sits beside T/C; the
   amount keeps the bank figure with a "net" line under it.
 - These replace #48's planned `settlement` groups; cost groups stay a plain label.
+
+### Workspaces and membership
+
+A user can belong to several workspaces (Personal, Business…) and has a role in each.
+
+- `core.workspace_members` (`owner | member`) is the only source of membership and role.
+  `auth.user.workspace_id` just points at the workspace the user has open, for every device at once.
+- `hooks.server.ts` resolves that pointer per request (`resolveActiveWorkspace`): a stale one (removed,
+  deleted) moves to the user's oldest membership, or to none. It sets `locals.workspace` (id, name,
+  role) and keeps `locals.user.workspaceId` in step, so existing `locals.user.workspaceId` reads stay
+  scoped. Owner-only endpoints check `isOwner(locals)`; the access helpers in `db/access.ts` also
+  require membership of the active workspace.
+- **Cap:** members + pending invites ≤ `MAX_WORKSPACE_MEMBERS` (2) in `$lib/constants/workspaces.ts`.
+- **Invites** (`server/invites.ts`): owner only; the raw token is only in the link, the table keeps
+  its SHA-256; 7 days, one use, revocable. `/invite/[token]` creates the account or joins a signed-in
+  user whose email matches. **Sign-up is invite-only**: Better Auth's `databaseHooks.user.create.before`
+  refuses an email without a pending invite (seed scripts use their own auth instance).
+- **Leaving / removing:** never the last owner, never while the person owns bank accounts in the
+  workspace; their `bank_account_members` and `transaction_shares` rows there go, and explicit
+  account splits reset to equal. **Deleting** a workspace needs it empty of bank accounts and another
+  workspace to land on.
+- **Email** (`server/email.ts`): Resend when `RESEND_API_KEY` is set, else printed as `[email:dev]`.
+  `onboarding@resend.dev` only delivers to the Resend account's own email; anyone else needs a
+  verified domain (not `*.vercel.app`).
 
 ### Securities and tax
 

@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { isOwner } from '$lib/server/workspaces.js';
 import { and, asc, eq, max } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
@@ -28,7 +29,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
-	if (locals.user.role !== 'owner') throw error(403, 'Owner only');
+	if (!isOwner(locals)) throw error(403, 'Owner only');
 	if (!locals.user.workspaceId) throw error(403, 'No workspace');
 
 	const body = await request.json();

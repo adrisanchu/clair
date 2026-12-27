@@ -59,7 +59,7 @@ if (!email || !name || !password || (!args['workspaceId'] && !workspaceOf)) {
 
 // Set up DB client
 const client = postgres(DATABASE_URL);
-const { authUser, authSession, authAccount, authVerification, workspaces } =
+const { authUser, authSession, authAccount, authVerification, workspaces, workspaceMembers } =
 	await import('../src/lib/server/db/schema.js');
 const db = drizzle(client, { schema: { authUser, workspaces } });
 
@@ -82,9 +82,9 @@ if (!workspace) {
 
 // Check workspace does not already have 2 members
 const existingMembers = await db
-	.select({ id: authUser.id })
-	.from(authUser)
-	.where(eq(authUser.workspaceId, workspaceId));
+	.select({ id: workspaceMembers.userId })
+	.from(workspaceMembers)
+	.where(eq(workspaceMembers.workspaceId, workspaceId));
 
 if (existingMembers.length >= 2) {
 	console.error(
@@ -107,8 +107,7 @@ const auth = betterAuth({
 	emailAndPassword: { enabled: true },
 	user: {
 		additionalFields: {
-			workspaceId: { type: 'string', required: false, input: false },
-			role: { type: 'string', required: false, defaultValue: 'member', input: false }
+			workspaceId: { type: 'string', required: false, input: false }
 		}
 	}
 });
@@ -137,11 +136,12 @@ if (!createdUser) {
 	process.exit(1);
 }
 
-// Assign to workspace as member
+// Member of the workspace, which they open
 await db
-	.update(authUser)
-	.set({ role: 'member', workspaceId })
-	.where(eq(authUser.id, createdUser.id));
+	.insert(workspaceMembers)
+	.values({ workspaceId, userId: createdUser.id, role: 'member' })
+	.onConflictDoNothing();
+await db.update(authUser).set({ workspaceId }).where(eq(authUser.id, createdUser.id));
 
 console.log(`\nMember account created successfully!`);
 console.log(`  Name:        ${name}`);

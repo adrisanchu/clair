@@ -15,8 +15,8 @@ export const authUser = authSchema.table('user', {
 	updatedAt: timestamp('updated_at').notNull(),
 
 	// Clair additionalFields — populated by Better Auth after configuring auth.ts
-	workspaceId: text('workspace_id'), // FK enforced at app layer (cross-schema)
-	role: text('role').default('member').notNull()
+	// The workspace the user has open. Membership and role live in core.workspace_members.
+	workspaceId: text('workspace_id') // FK enforced at app layer (cross-schema)
 });
 
 export const authSession = authSchema.table('session', {

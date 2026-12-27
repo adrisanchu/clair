@@ -48,8 +48,16 @@ if (!email || !name || !password) {
 
 // Set up DB client
 const client = postgres(DATABASE_URL);
-const { authUser, authSession, authAccount, authVerification, workspaces, categories } =
-	await import('../src/lib/server/db/schema.js');
+const {
+	authUser,
+	authSession,
+	authAccount,
+	authVerification,
+	workspaces,
+	workspaceMembers,
+	categories
+} = await import('../src/lib/server/db/schema.js');
+const { defaultCategoryRows } = await import('../src/lib/server/workspace-setup.js');
 const db = drizzle(client, { schema: { authUser, workspaces } });
 
 // Minimal auth instance for the seed script — must match auth.ts schema mapping
@@ -66,8 +74,7 @@ const auth = betterAuth({
 	emailAndPassword: { enabled: true },
 	user: {
 		additionalFields: {
-			workspaceId: { type: 'string', required: false, input: false },
-			role: { type: 'string', required: false, defaultValue: 'member', input: false }
+			workspaceId: { type: 'string', required: false, input: false }
 		}
 	}
 });
@@ -106,30 +113,16 @@ if (!workspaceId) {
 	workspaceId = ws.id;
 
 	// Seed default categories for the new workspace
-	await db.insert(categories).values([
-		{ workspaceId, name: 'Restaurants', color: '#f97316', kind: 'expense', sortOrder: 0 },
-		{ workspaceId, name: 'Coffee', color: '#a16207', kind: 'expense', sortOrder: 1 },
-		{ workspaceId, name: 'Groceries', color: '#16a34a', kind: 'expense', sortOrder: 2 },
-		{ workspaceId, name: 'Transport', color: '#2563eb', kind: 'expense', sortOrder: 3 },
-		{ workspaceId, name: 'Travel', color: '#7c3aed', kind: 'expense', sortOrder: 4 },
-		{ workspaceId, name: 'Sports', color: '#0891b2', kind: 'expense', sortOrder: 5 },
-		{ workspaceId, name: 'Health', color: '#dc2626', kind: 'expense', sortOrder: 6 },
-		{ workspaceId, name: 'Subscriptions', color: '#9333ea', kind: 'expense', sortOrder: 7 },
-		{ workspaceId, name: 'Transfers', color: '#6b7280', kind: 'expense', sortOrder: 8 },
-		{ workspaceId, name: 'Savings', color: '#15803d', kind: 'investment', sortOrder: 9 },
-		{ workspaceId, name: 'Shopping', color: '#db2777', kind: 'expense', sortOrder: 10 },
-		{ workspaceId, name: 'Utilities', color: '#b45309', kind: 'expense', sortOrder: 11 },
-		{ workspaceId, name: 'Income', color: '#059669', kind: 'income', sortOrder: 12 },
-		{ workspaceId, name: 'Other', color: '#78716c', kind: 'expense', sortOrder: 13 }
-	]);
+	await db.insert(categories).values(defaultCategoryRows(workspaceId));
 	console.log('  Default categories seeded.');
 }
 
-// Set role=owner and workspaceId on the user
+// Owner membership + open the workspace
 await db
-	.update(authUser)
-	.set({ role: 'owner', workspaceId })
-	.where(eq(authUser.id, createdUser.id));
+	.insert(workspaceMembers)
+	.values({ workspaceId, userId: createdUser.id, role: 'owner' })
+	.onConflictDoNothing();
+await db.update(authUser).set({ workspaceId }).where(eq(authUser.id, createdUser.id));
 
 console.log(`\nOwner account created successfully!`);
 console.log(`  Name:        ${name}`);

@@ -108,10 +108,12 @@ async function create(name: string) {
 async function list() {
 	const rows = await sql`
 		SELECT u.email, u.created_at::timestamp(0) AS created,
-		       (SELECT count(*) FROM core.bank_accounts b WHERE b.workspace_id = u.workspace_id)::int AS accounts,
+		       (SELECT count(*) FROM core.workspace_members m WHERE m.user_id = u.id)::int AS workspaces,
+		       (SELECT count(*) FROM core.bank_accounts b
+		          JOIN core.workspace_members m ON m.workspace_id = b.workspace_id AND m.user_id = u.id)::int AS accounts,
 		       (SELECT count(*) FROM core.transactions t
 		          JOIN core.bank_accounts b ON b.id = t.bank_account_id
-		         WHERE b.workspace_id = u.workspace_id)::int AS transactions
+		          JOIN core.workspace_members m ON m.workspace_id = b.workspace_id AND m.user_id = u.id)::int AS transactions
 		FROM auth."user" u
 		WHERE u.email LIKE ${'%' + SANDBOX_DOMAIN}
 		ORDER BY u.created_at`;
@@ -123,35 +125,35 @@ async function list() {
 
 async function destroy(name: string, confirmed: boolean) {
 	const email = `${name}${SANDBOX_DOMAIN}`;
-	const [user] = await sql<{ id: string; workspace_id: string | null }[]>`
-		SELECT id, workspace_id FROM auth."user" WHERE email = ${email}`;
+	const [user] = await sql<{ id: string }[]>`SELECT id FROM auth."user" WHERE email = ${email}`;
 	if (!user) {
 		console.error(`No sandbox "${name}" (${email}).`);
 		process.exit(1);
 	}
 
-	const ws = user.workspace_id;
-	// Safety: the workspace must belong to this sandbox and contain ONLY sandbox users,
-	// so a real workspace can never be reached through this path.
-	if (ws) {
-		const [owner] = await sql`SELECT owner_id FROM core.workspaces WHERE id = ${ws}`;
-		if (owner && owner.owner_id !== user.id) {
-			console.error('Refusing: this workspace is not owned by the sandbox user.');
-			process.exit(1);
-		}
-		const outsiders = await sql`
-			SELECT email FROM auth."user" WHERE workspace_id = ${ws} AND email NOT LIKE ${'%' + SANDBOX_DOMAIN}`;
-		if (outsiders.length > 0) {
-			console.error(`Refusing: workspace has non-sandbox members (${outsiders.map((o) => o.email).join(', ')}).`);
-			process.exit(1);
-		}
-	}
-	const userIds = (
-		await sql<{ id: string }[]>`SELECT id FROM auth."user" WHERE ${ws ? sql`workspace_id = ${ws}` : sql`id = ${user.id}`}`
-	).map((u) => u.id);
+	// Every workspace the sandbox belongs to, by membership (not by the one it has open).
+	const memberships = await sql<{ workspace_id: string; role: string; outsiders: string[] | null }[]>`
+		SELECT m.workspace_id, m.role,
+		       (SELECT array_agg(u.email) FROM core.workspace_members o
+		          JOIN auth."user" u ON u.id = o.user_id
+		         WHERE o.workspace_id = m.workspace_id AND u.email NOT LIKE ${'%' + SANDBOX_DOMAIN}) AS outsiders
+		FROM core.workspace_members m
+		WHERE m.user_id = ${user.id}`;
 
-	const owned = await countOwned(ws, userIds);
-	console.log(`Sandbox "${name}" owns:`);
+	// Safety: never touch a workspace with a real member, so a real workspace can't be reached
+	// through this path. Real people (who joined through an invite) must leave first.
+	const shared = memberships.filter((m) => m.outsiders && m.outsiders.length > 0);
+	if (shared.length > 0) {
+		const who = [...new Set(shared.flatMap((m) => m.outsiders ?? []))].join(', ');
+		console.error(`Refusing: the sandbox shares a workspace with non-sandbox members (${who}). They must leave it first.`);
+		process.exit(1);
+	}
+	// Workspaces it owns are destroyed; in another sandbox's workspace it only loses its membership.
+	const wsIds = memberships.filter((m) => m.role === 'owner').map((m) => m.workspace_id);
+	const userIds = [user.id];
+
+	const owned = await countOwned(wsIds, userIds);
+	console.log(`Sandbox "${name}" owns ${wsIds.length} workspace(s):`);
 	console.table(owned);
 
 	if (!confirmed) {
@@ -159,30 +161,35 @@ async function destroy(name: string, confirmed: boolean) {
 		return;
 	}
 
-	const before = await countOutside(ws, userIds);
+	const before = await countOutside(wsIds, userIds);
 	await sql.begin(async (tx) => {
-		if (ws) {
-			// Cascades: transactions, csv_uploads, currency_conversions (by account).
-			await tx`DELETE FROM core.bank_accounts WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.currency_conversions WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.categories WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.cost_groups WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.csv_column_mappings WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.invites WHERE workspace_id = ${ws}`;
-			await tx`DELETE FROM core.workspaces WHERE id = ${ws}`;
+		if (wsIds.length > 0) {
+			await tx`DELETE FROM core.transaction_links WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.recurring_streams WHERE workspace_id = ANY(${wsIds})`;
+			// Cascades: transactions, csv_uploads, account members, shares (by account).
+			await tx`DELETE FROM core.bank_accounts WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.currency_conversions WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.categories WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.cost_groups WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.csv_column_mappings WHERE workspace_id = ANY(${wsIds})`;
+			await tx`DELETE FROM core.invites WHERE workspace_id = ANY(${wsIds})`;
+			// Cascades: workspace_members.
+			await tx`DELETE FROM core.workspaces WHERE id = ANY(${wsIds})`;
 		}
+		await tx`DELETE FROM core.workspace_members WHERE user_id IN ${tx(userIds)}`;
+		await tx`DELETE FROM core.invites WHERE invited_by_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.session WHERE user_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.account WHERE user_id IN ${tx(userIds)}`;
 		await tx`DELETE FROM auth.verification WHERE identifier LIKE ${'%' + SANDBOX_DOMAIN + '%'}`;
 		await tx`DELETE FROM auth."user" WHERE id IN ${tx(userIds)}`;
 
 		// Abort (rollback) if anything outside the sandbox changed.
-		const after = await countOutside(ws, userIds, tx);
+		const after = await countOutside(wsIds, userIds, tx);
 		const changed = Object.keys(before).filter((k) => before[k] !== after[k]);
 		if (changed.length > 0) throw new Error(`rows outside the sandbox changed: ${changed.join(', ')}`);
 	});
 
-	const left = await countOwned(ws, userIds);
+	const left = await countOwned(wsIds, userIds);
 	const leftover = Object.entries(left).filter(([, n]) => n > 0);
 	if (leftover.length > 0) {
 		console.error('Leftover rows:', Object.fromEntries(leftover));
@@ -193,31 +200,33 @@ async function destroy(name: string, confirmed: boolean) {
 
 type Sql = typeof sql;
 
-async function countOwned(ws: string | null, userIds: string[], q: Sql = sql) {
-	const w = ws ?? '';
+async function countOwned(wsIds: string[], userIds: string[], q: Sql = sql) {
 	const [r] = await q<Record<string, number>[]>`
 		SELECT
 		  (SELECT count(*) FROM auth."user" WHERE id IN ${q(userIds)})::int AS users,
-		  (SELECT count(*) FROM core.workspaces WHERE id = ${w})::int AS workspaces,
-		  (SELECT count(*) FROM core.bank_accounts WHERE workspace_id = ${w})::int AS bank_accounts,
+		  (SELECT count(*) FROM core.workspaces WHERE id = ANY(${wsIds}))::int AS workspaces,
+		  (SELECT count(*) FROM core.workspace_members WHERE workspace_id = ANY(${wsIds}) OR user_id IN ${q(userIds)})::int AS memberships,
+		  (SELECT count(*) FROM core.bank_accounts WHERE workspace_id = ANY(${wsIds}))::int AS bank_accounts,
 		  (SELECT count(*) FROM core.transactions t JOIN core.bank_accounts b ON b.id = t.bank_account_id
-		     WHERE b.workspace_id = ${w})::int AS transactions,
-		  (SELECT count(*) FROM core.categories WHERE workspace_id = ${w})::int AS categories,
-		  (SELECT count(*) FROM core.cost_groups WHERE workspace_id = ${w})::int AS cost_groups,
-		  (SELECT count(*) FROM core.currency_conversions WHERE workspace_id = ${w})::int AS conversions,
+		     WHERE b.workspace_id = ANY(${wsIds}))::int AS transactions,
+		  (SELECT count(*) FROM core.categories WHERE workspace_id = ANY(${wsIds}))::int AS categories,
+		  (SELECT count(*) FROM core.cost_groups WHERE workspace_id = ANY(${wsIds}))::int AS cost_groups,
+		  (SELECT count(*) FROM core.currency_conversions WHERE workspace_id = ANY(${wsIds}))::int AS conversions,
+		  (SELECT count(*) FROM core.invites WHERE workspace_id = ANY(${wsIds}) OR invited_by_id IN ${q(userIds)})::int AS invites,
 		  (SELECT count(*) FROM auth.session WHERE user_id IN ${q(userIds)})::int AS sessions`;
 	return r;
 }
 
-async function countOutside(ws: string | null, userIds: string[], q: Sql = sql) {
-	const w = ws ?? '';
+async function countOutside(wsIds: string[], userIds: string[], q: Sql = sql) {
 	const [r] = await q<Record<string, number>[]>`
 		SELECT
 		  (SELECT count(*) FROM auth."user" WHERE id NOT IN ${q(userIds)})::int AS users,
-		  (SELECT count(*) FROM core.workspaces WHERE id <> ${w})::int AS workspaces,
-		  (SELECT count(*) FROM core.bank_accounts WHERE workspace_id <> ${w})::int AS bank_accounts,
+		  (SELECT count(*) FROM core.workspaces WHERE NOT (id = ANY(${wsIds})))::int AS workspaces,
+		  (SELECT count(*) FROM core.workspace_members
+		     WHERE NOT (workspace_id = ANY(${wsIds})) AND user_id NOT IN ${q(userIds)})::int AS memberships,
+		  (SELECT count(*) FROM core.bank_accounts WHERE NOT (workspace_id = ANY(${wsIds})))::int AS bank_accounts,
 		  (SELECT count(*) FROM core.transactions t JOIN core.bank_accounts b ON b.id = t.bank_account_id
-		     WHERE b.workspace_id <> ${w})::int AS transactions,
-		  (SELECT count(*) FROM core.categories WHERE workspace_id <> ${w})::int AS categories`;
+		     WHERE NOT (b.workspace_id = ANY(${wsIds})))::int AS transactions,
+		  (SELECT count(*) FROM core.categories WHERE NOT (workspace_id = ANY(${wsIds})))::int AS categories`;
 	return r;
 }

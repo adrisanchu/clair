@@ -18,6 +18,7 @@ import { CATEGORY_KINDS } from '../../constants/categories';
 import { SECURITY_EVENTS } from '../../constants/securities';
 import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
 import { LINK_TYPES } from '../../constants/links';
+import { WORKSPACE_ROLES } from '../../constants/workspaces';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -66,6 +67,8 @@ export const streamStatusEnum = pgEnum('stream_status', STREAM_STATUSES);
 
 export const transactionLinkTypeEnum = pgEnum('transaction_link_type', LINK_TYPES);
 
+export const workspaceRoleEnum = pgEnum('workspace_role', WORKSPACE_ROLES);
+
 // ─── Workspaces ────────────────────────────────────────────────────────────
 
 export const workspaces = coreSchema.table('workspaces', {
@@ -82,6 +85,30 @@ export const workspaces = coreSchema.table('workspaces', {
 		.notNull(),
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
+
+// ─── Workspace members ─────────────────────────────────────────────────────
+// Who belongs to a workspace, and as what. `auth.user.workspace_id` only points at the workspace a
+// user has open; authorization reads this table (see $lib/server/workspaces.ts).
+
+export const workspaceMembers = coreSchema.table(
+	'workspace_members',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		workspaceId: text('workspace_id')
+			.notNull()
+			.references(() => workspaces.id, { onDelete: 'cascade' }),
+		// userId references auth.user.id — enforced at app layer (cross-schema)
+		userId: text('user_id').notNull(),
+		role: workspaceRoleEnum('role').default('member').notNull(),
+		joinedAt: timestamp('joined_at').defaultNow().notNull()
+	},
+	(t) => [
+		uniqueIndex('workspace_members_workspace_user_idx').on(t.workspaceId, t.userId),
+		index('workspace_members_user_idx').on(t.userId)
+	]
+);
 
 // ─── Invites ───────────────────────────────────────────────────────────────
 
@@ -555,6 +582,7 @@ export const workspacesRelations = relations(workspaces, ({ one, many }) => ({
 	categories: many(categories),
 	csvColumnMappings: many(csvColumnMappings),
 	invites: many(invites),
+	members: many(workspaceMembers),
 	currencyConversions: many(currencyConversions)
 }));
 
@@ -632,6 +660,11 @@ export const currencyConversionsRelations = relations(currencyConversions, ({ on
 	})
 }));
 
+export const workspaceMembersRelations = relations(workspaceMembers, ({ one }) => ({
+	workspace: one(workspaces, { fields: [workspaceMembers.workspaceId], references: [workspaces.id] }),
+	user: one(authUser, { fields: [workspaceMembers.userId], references: [authUser.id] })
+}));
+
 export const invitesRelations = relations(invites, ({ one }) => ({
 	workspace: one(workspaces, { fields: [invites.workspaceId], references: [workspaces.id] }),
 	invitedBy: one(authUser, { fields: [invites.invitedById], references: [authUser.id] })
@@ -644,5 +677,6 @@ export const userRelations = relations(authUser, ({ many }) => ({
 	bankAccounts: many(bankAccounts),
 	csvUploads: many(csvUploads),
 	paidTransactions: many(transactions),
-	invitesSent: many(invites)
+	invitesSent: many(invites),
+	workspaceMemberships: many(workspaceMembers)
 }));

@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { isOwner } from '$lib/server/workspaces.js';
 import { and, count, eq } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
@@ -25,7 +26,7 @@ async function getOwnedCategory(categoryId: string, workspaceId: string) {
 
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
-	if (locals.user.role !== 'owner') throw error(403, 'Owner only');
+	if (!isOwner(locals)) throw error(403, 'Owner only');
 	if (!locals.user.workspaceId) throw error(403, 'No workspace');
 
 	const workspaceId = locals.user.workspaceId;
@@ -146,7 +147,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
-	if (locals.user.role !== 'owner') throw error(403, 'Owner only');
+	if (!isOwner(locals)) throw error(403, 'Owner only');
 	if (!locals.user.workspaceId) throw error(403, 'No workspace');
 
 	await getOwnedCategory(params.id, locals.user.workspaceId);

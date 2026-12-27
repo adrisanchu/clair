@@ -72,7 +72,7 @@
 </script>
 
 <Sidebar.Provider>
-	<AppSidebar user={data.user} />
+	<AppSidebar user={data.user} workspace={data.workspace} workspaces={data.workspaces} />
 
 	<Sidebar.Inset class="bg-surface-raised">
 		<!-- Top bar: sidebar toggle -->
