@@ -170,7 +170,24 @@ docker compose -f compose.test.yaml down -v
 DATABASE_URL="postgres://root:mysecretpassword@localhost:5432/local"
 ORIGIN="http://localhost:5173"
 BETTER_AUTH_SECRET=""        # generate: openssl rand -base64 32
-RESEND_API_KEY="re_..."
-EMAIL_FROM="noreply@clair.app"
-ANTHROPIC_API_KEY="sk-ant-..."   # Phase 5 only
+RESEND_API_KEY="re_..."          # optional: without it, emails print to the server console
+EMAIL_FROM="Clair <onboarding@resend.dev>"
+ANTHROPIC_API_KEY="sk-ant-..."   # optional: AI tagging skips without it
 ```
+
+### Email (Resend)
+
+Clair emails workspace invites through [Resend](https://resend.com). Without `RESEND_API_KEY`,
+every email is printed to the server console as `[email:dev]`, and the invite link can still be
+copied from the app. The test env (`.env.test`) always leaves the key empty.
+
+To send real email from the preview environment (`npm run dev`):
+
+1. Create an API key in Resend → API Keys (sending access is enough).
+2. Put it in `.env` as `RESEND_API_KEY`, keep `EMAIL_FROM="Clair <onboarding@resend.dev>"`, and
+   restart the dev server.
+3. Invite the email that owns your Resend account: Resend's test sender only delivers there.
+
+Inviting anyone else needs a sending domain verified in Resend (Domains → add a subdomain such as
+`mail.<your-domain>` and create the DNS records it lists), with `EMAIL_FROM` on that domain. A
+`*.vercel.app` domain can't be verified. Do this before inviting people on production.
