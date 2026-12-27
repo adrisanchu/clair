@@ -140,7 +140,10 @@ async function destroy(name: string, confirmed: boolean) {
 			process.exit(1);
 		}
 		const outsiders = await sql`
-			SELECT email FROM auth."user" WHERE workspace_id = ${ws} AND email NOT LIKE ${'%' + SANDBOX_DOMAIN}`;
+			SELECT email FROM auth."user" u
+			WHERE (u.workspace_id = ${ws}
+				OR EXISTS (SELECT 1 FROM core.workspace_members m WHERE m.workspace_id = ${ws} AND m.user_id = u.id))
+				AND u.email NOT LIKE ${'%' + SANDBOX_DOMAIN}`;
 		if (outsiders.length > 0) {
 			console.error(`Refusing: workspace has non-sandbox members (${outsiders.map((o) => o.email).join(', ')}).`);
 			process.exit(1);

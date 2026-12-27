@@ -25,12 +25,12 @@ export const auth = betterAuth({
 		updateAge: 60 * 60 * 24 // refresh session TTL daily
 	},
 
-	// Expose workspaceId and role on auth.user.
-	// After editing these, run: npm run auth:schema → db:generate → db:migrate
+	// Expose workspaceId (the workspace the user has open) on auth.user. Roles live in
+	// core.workspace_members, read per request by hooks.server.ts into locals.workspace.
+	// After editing these, update auth.schema.ts → db:generate → db:migrate
 	user: {
 		additionalFields: {
-			workspaceId: { type: 'string', required: false, input: false },
-			role: { type: 'string', required: false, defaultValue: 'member', input: false }
+			workspaceId: { type: 'string', required: false, input: false }
 		}
 	},
 

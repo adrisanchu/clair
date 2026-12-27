@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { isOwner } from '$lib/server/workspaces.js';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
@@ -36,6 +37,6 @@ export const load: PageServerLoad = async ({ locals }) => {
 		categories: rows,
 		costGroups: costGroupRows,
 		linkToleranceEur: parseFloat(workspace?.linkToleranceEur ?? '1'),
-		isOwner: locals.user.role === 'owner'
+		isOwner: isOwner(locals)
 	};
 };

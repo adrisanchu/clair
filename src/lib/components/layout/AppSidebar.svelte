@@ -16,10 +16,11 @@
 	} from '@lucide/svelte';
 
 	interface Props {
-		user: { name: string; email: string; role?: string | null };
+		user: { name: string; email: string };
+		workspace: { name: string; role: 'owner' | 'member' } | null;
 	}
 
-	let { user }: Props = $props();
+	let { user, workspace }: Props = $props();
 
 	const { setOpenMobile, isMobile } = Sidebar.useSidebar();
 
@@ -46,7 +47,7 @@
 			.toUpperCase()
 	);
 
-	const roleLabel = $derived(user.role === 'owner' ? 'Owner' : 'Member');
+	const roleLabel = $derived(workspace?.role === 'owner' ? 'Owner' : 'Member');
 
 	async function handleSignOut() {
 		await authClient.signOut();
