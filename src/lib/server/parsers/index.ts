@@ -17,7 +17,11 @@ import { preCategorize } from './pre-categorize.js';
 import { detectAdaptiveProfile, detectEncoding, repairMojibake } from './detector.js';
 import { revolut_eu, REVOLUT_EU_HEADER_FINGERPRINT } from './profiles/revolut_eu.js';
 import { bankinter_es, BANKINTER_ES_HEADER_FINGERPRINT } from './profiles/bankinter_es.js';
-import { caixabank_es, CAIXABANK_ES_HEADER_FINGERPRINT } from './profiles/caixabank_es.js';
+import {
+	caixabank_es,
+	caixabankContext,
+	CAIXABANK_ES_HEADER_FINGERPRINT
+} from './profiles/caixabank_es.js';
 import { myinvestor_es, MYINVESTOR_ES_HEADER_FINGERPRINT } from './profiles/myinvestor_es.js';
 import {
 	traderepublic,
@@ -149,11 +153,7 @@ const POST_NORMALIZE: Partial<
 	// CaixaBank: `Movimiento` is a ~17-char truncated label; the richer context lives in
 	// `Más datos`. Fold the meaningful part into `notes`, dropping the "Fecha de operación:
 	// DD-MM-YYYY" noise (~70% of rows) — that operation date has no slot in our model.
-	caixabank_es: (row, raw) => {
-		const masDatos = raw['Más datos']?.trim() ?? '';
-		const isNoise = /^fecha de operaci(?:o|ó)n/i.test(masDatos);
-		return { ...row, notes: isNoise || !masDatos ? row.notes : masDatos };
-	},
+	caixabank_es: (row, raw) => ({ ...row, notes: caixabankContext(raw['Más datos']) ?? row.notes }),
 	traderepublic: normalizeTradeRepublic,
 	// Pluxee: fold the (always 0 so far) `Movimiento` column into the amount.
 	pluxee_es: normalizePluxee
