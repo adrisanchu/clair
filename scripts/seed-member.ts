@@ -82,9 +82,9 @@ if (!workspace) {
 
 // Check workspace does not already have 2 members
 const existingMembers = await db
-	.select({ id: authUser.id })
-	.from(authUser)
-	.where(eq(authUser.workspaceId, workspaceId));
+	.select({ id: workspaceMembers.userId })
+	.from(workspaceMembers)
+	.where(eq(workspaceMembers.workspaceId, workspaceId));
 
 if (existingMembers.length >= 2) {
 	console.error(
