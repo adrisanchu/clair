@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
-	import { authClient } from '$lib/auth-client';
 	import * as Sidebar from '$lib/components/ui/sidebar';
+	import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
+	import type { WorkspaceRole } from '$lib/constants/workspaces';
 	import {
 		LayoutDashboard,
 		Landmark,
@@ -11,16 +11,16 @@
 		Upload,
 		Download,
 		ChartPie,
-		Settings,
-		LogOut
+		Settings
 	} from '@lucide/svelte';
 
 	interface Props {
 		user: { name: string; email: string };
-		workspace: { name: string; role: 'owner' | 'member' } | null;
+		workspace: { id: string; name: string; role: WorkspaceRole } | null;
+		workspaces: { id: string; name: string; role: WorkspaceRole; memberCount: number }[];
 	}
 
-	let { user, workspace }: Props = $props();
+	let { user, workspace, workspaces }: Props = $props();
 
 	const { setOpenMobile, isMobile } = Sidebar.useSidebar();
 
@@ -37,22 +37,6 @@
 		{ href: '/upload', label: 'Upload', Icon: Upload },
 		{ href: '/export', label: 'Export', Icon: Download }
 	];
-
-	const initials = $derived(
-		user.name
-			.split(' ')
-			.map((n) => n[0])
-			.slice(0, 2)
-			.join('')
-			.toUpperCase()
-	);
-
-	const roleLabel = $derived(workspace?.role === 'owner' ? 'Owner' : 'Member');
-
-	async function handleSignOut() {
-		await authClient.signOut();
-		goto('/login');
-	}
 </script>
 
 <Sidebar.Root collapsible="icon">
@@ -99,7 +83,7 @@
 		</Sidebar.Group>
 	</Sidebar.Content>
 
-	<!-- Footer: settings, sign out, user -->
+	<!-- Footer: settings, then the workspace switcher -->
 	<Sidebar.Footer>
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
@@ -112,31 +96,14 @@
 					{/snippet}
 				</Sidebar.MenuButton>
 			</Sidebar.MenuItem>
-
-			<Sidebar.MenuItem>
-				<Sidebar.MenuButton tooltipContent="Sign out" onclick={handleSignOut}>
-					<LogOut />
-					<span>Sign out</span>
-				</Sidebar.MenuButton>
-			</Sidebar.MenuItem>
 		</Sidebar.Menu>
 
 		<Sidebar.Separator />
 
-		<!-- User identity -->
+		<!-- Active workspace + account menu -->
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton size="lg" tooltipContent={user.name}>
-					<div
-						class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 text-xs font-semibold text-primary-700"
-					>
-						{initials}
-					</div>
-					<div class="grid min-w-0 flex-1 text-left text-sm leading-tight">
-						<span class="truncate font-medium">{user.name}</span>
-						<span class="truncate text-xs text-muted-foreground">{roleLabel}</span>
-					</div>
-				</Sidebar.MenuButton>
+				<WorkspaceSwitcher {user} {workspace} {workspaces} />
 			</Sidebar.MenuItem>
 		</Sidebar.Menu>
 	</Sidebar.Footer>
