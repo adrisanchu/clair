@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { authUser, categories, costGroups } from '$lib/server/db/schema.js';
+import { categories, costGroups, workspaceMembers } from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import {
 	queryCategoryBreakdown,
@@ -97,8 +97,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const [{ members }] = workspaceId
 		? await db
 				.select({ members: sql<number>`count(*)::int` })
-				.from(authUser)
-				.where(eq(authUser.workspaceId, workspaceId))
+				.from(workspaceMembers)
+				.where(eq(workspaceMembers.workspaceId, workspaceId))
 		: [{ members: 1 }];
 
 	// ── Transforms → final render shapes ───────────────────────────────────────

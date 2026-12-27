@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
-import { authUser, bankAccountMembers, bankAccounts } from '$lib/server/db/schema.js';
+import { bankAccountMembers, bankAccounts, workspaceMembers } from '$lib/server/db/schema.js';
 import { validateShares } from '$lib/shares.js';
 
 // ─── PUT /api/accounts/[id]/members ──────────────────────────────────────────
@@ -37,13 +37,13 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	if (invalid) throw error(400, invalid);
 
 	const inWorkspace = await db
-		.select({ id: authUser.id })
-		.from(authUser)
+		.select({ id: workspaceMembers.userId })
+		.from(workspaceMembers)
 		.where(
 			and(
-				eq(authUser.workspaceId, account.workspaceId),
+				eq(workspaceMembers.workspaceId, account.workspaceId),
 				inArray(
-					authUser.id,
+					workspaceMembers.userId,
 					members.map((m) => m.userId)
 				)
 			)

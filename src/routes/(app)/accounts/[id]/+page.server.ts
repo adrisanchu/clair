@@ -8,7 +8,8 @@ import {
 	bankAccounts,
 	categories,
 	costGroups,
-	csvUploads
+	csvUploads,
+	workspaceMembers
 } from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { getEurBalances } from '$lib/server/balance.js';
@@ -38,13 +39,18 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			.limit(20),
 
 		locals.user.workspaceId
-			? db.query.authUser.findFirst({
-					where: and(
-						eq(authUser.workspaceId, locals.user.workspaceId),
-						ne(authUser.id, locals.user.id)
-					),
-					columns: { id: true, name: true }
-				})
+			? db
+					.select({ id: authUser.id, name: authUser.name })
+					.from(workspaceMembers)
+					.innerJoin(authUser, eq(authUser.id, workspaceMembers.userId))
+					.where(
+						and(
+							eq(workspaceMembers.workspaceId, locals.user.workspaceId),
+							ne(workspaceMembers.userId, locals.user.id)
+						)
+					)
+					.limit(1)
+					.then((rows) => rows[0] ?? null)
 			: Promise.resolve(null),
 
 		// Categories + cost groups power the manual "Add transaction" sheet (cash accounts).
@@ -78,8 +84,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			.where(eq(bankAccountMembers.bankAccountId, params.id)),
 		db
 			.select({ id: authUser.id, name: authUser.name })
-			.from(authUser)
-			.where(eq(authUser.workspaceId, account.workspaceId))
+			.from(workspaceMembers)
+			.innerJoin(authUser, eq(authUser.id, workspaceMembers.userId))
+			.where(eq(workspaceMembers.workspaceId, account.workspaceId))
 			.orderBy(asc(authUser.name))
 	]);
 

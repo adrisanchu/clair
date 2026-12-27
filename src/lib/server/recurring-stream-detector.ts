@@ -7,7 +7,7 @@
  */
 import { and, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
-import { bankAccounts, recurringStreams, transactions } from './db/schema.js';
+import { bankAccounts, recurringStreams, transactions, workspaceMembers } from './db/schema.js';
 import { authUser } from './db/auth.schema.js';
 import { effectiveKindSql } from './db/queries.js';
 import { detectRecurringStreams, streamKey, type StreamRow } from './recurring-streams.js';
@@ -58,8 +58,9 @@ async function loadCandidates(workspaceId: string): Promise<StreamRow[]> {
 async function loadMemberNames(workspaceId: string): Promise<string[]> {
 	const users = await db
 		.select({ name: authUser.name })
-		.from(authUser)
-		.where(eq(authUser.workspaceId, workspaceId));
+		.from(workspaceMembers)
+		.innerJoin(authUser, eq(authUser.id, workspaceMembers.userId))
+		.where(eq(workspaceMembers.workspaceId, workspaceId));
 	return users.map((u) => u.name).filter(Boolean);
 }
 
