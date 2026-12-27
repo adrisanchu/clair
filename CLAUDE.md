@@ -12,12 +12,13 @@
 
 ## Project
 
-Personal finance aggregator: upload bank CSVs → AI-tag transactions → export clean CSV.
+Personal finance aggregator: upload bank CSVs (or sync a bank through Enable Banking) → AI-tag transactions → export clean CSV.
 Two users max (invite-only couple). Designed to scale to more users in v2 with no schema changes.
 
 **Vision (canonical source: Obsidian vault `vision-and-mission.md`):** bring clarity to people who juggle
-multiple bank providers, accounts, and currencies. Three principles: (1) **no bank integrations** — users
-upload their own data manually; (2) **your data, always in control** — free import/export; (3) **extensive,
+multiple bank providers, accounts, and currencies. Three principles: (1) **bank integrations on the user's
+own terms** — upload files, or sync read-only through their own Enable Banking app (bring your own
+credentials; CSV stays first-class); (2) **your data, always in control** — free import/export; (3) **extensive,
 incremental features** — a single-account core loop (create account → upload CSV → dedup → AI-tag → export)
 that expands with transfers, cross-currency conversions, cost groups, and split/shared accounts once a
 second account joins. Clair is not a bank, a fraud-risk agency, or a financial entity, and does nothing
@@ -36,6 +37,7 @@ with user data without explicit consent.
 | ORM        | Drizzle ORM (`drizzle-orm` + `postgres` driver)                  |
 | AI         | Anthropic Claude Haiku — Phase 5 only                            |
 | Email      | Resend — workspace invites (`server/email.ts`)                   |
+| Bank sync  | Enable Banking (PSD2 AIS), each user's own app — `server/bank-sync/` |
 | Deploy     | Vercel (SvelteKit adapter)                                       |
 
 ## Critical: Svelte 5 / SvelteKit Patterns
@@ -103,6 +105,8 @@ const { data: session } = authClient.useSession();
 | `src/lib/server/workspaces.ts`     | Membership: `isOwner(locals)`, active workspace, create/switch/rename, remove member, delete |
 | `src/lib/server/invites.ts`        | Workspace invites (#22): create, revoke, accept; the sign-up gate's lookup |
 | `src/lib/server/email.ts`          | Resend email (`sendEmail`, `sendInviteEmail`); prints to the console without a key |
+| `src/lib/server/import/ingest.ts`  | `ingestRows()` — the import core after parsing (dedup, insert, balance, transfers, FX, streams, AI); shared by file upload and bank sync |
+| `src/lib/server/bank-sync/`        | Enable Banking: `client.ts` (JWT + API), `crypto.ts` (key encryption), `credentials.ts`, `connections.ts` (bank login flow), `normalize.ts` + `hints.ts` (API row → `NormalizedTransaction`), `sync.ts` (Sync now) |
 
 ## Better Auth Patterns
 
@@ -229,6 +233,7 @@ BETTER_AUTH_URL="http://localhost:5173"
 ANTHROPIC_API_KEY="sk-ant-..."  # optional — AI tagging skips gracefully without it
 RESEND_API_KEY="re_..."         # optional: invites print to the console without it; empty in .env.test
 EMAIL_FROM="Clair <onboarding@resend.dev>"   # test sender: only reaches the Resend account's email
+BANK_SYNC_ENCRYPTION_KEY=""     # optional: encrypts users' Enable Banking keys; bank sync hidden without it
 ```
 
 ## Route Structure
@@ -246,10 +251,11 @@ src/routes/
 │   ├── transfers/
 │   ├── insights/
 │   ├── upload/
+│   ├── bank-sync/callback/  ← Enable Banking sends the user back here (code+state → session → account pick)
 │   ├── export/
 │   ├── settings/        ← the workspace's data rules: categories, cost groups, links
 │   ├── workspace/       ← the active workspace: name, members, invites, delete
-│   └── account/         ← the person: name, password, theme, sessions
+│   └── account/         ← the person: name, password, theme, sessions, their Enable Banking app
 └── api/                 ← always check locals.user at the top of every handler
 ```
 
@@ -260,6 +266,9 @@ src/routes/
 - Who belongs where: `workspace_members` (role per workspace) + `invites` (pending, hashed tokens)
 - Whose money: `bank_account_members` (account split) + `transaction_shares` (per-transaction override);
   relations between rows: `transaction_links` (paybacks/refunds); income detection: `recurring_streams`
+- Bank sync: `bank_sync_credentials` (one per user, key encrypted), `bank_connections` (an Enable Banking
+  session), `bank_account_links` (which bank account feeds a Clair account), `bank_auth_requests` (hashed
+  `state` in flight); `csv_uploads.source` (`file | bank_sync`) and `transactions.provider_ref`
 - All business tables reference `user.id` (from auth schema — singular, not plural)
 - Custom user field `workspaceId` (the workspace the user has open) lives in `auth.ts` → `user.additionalFields`;
   membership and role are in `core.workspace_members`, not on the user
@@ -308,6 +317,7 @@ row 15, negative debits). `bbva_es` is not yet built.
 | —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **complete** as transaction links |
 | —     | Joint accounts + Me / Household lens; recurring income streams (#91) | **Complete** — `bank_account_members`, `transaction_shares`, `recurring_streams` |
 | —     | Workspaces: several per user, switcher, admin page, invites | **Complete** — `workspace_members`, `/workspace`, `/account` |
+| —     | Bank sync via Enable Banking (bring your own app)          | **Built, unverified** — Bankinter + CaixaBank; hints await real API responses |
 
 ## Design Decisions
 
@@ -445,6 +455,26 @@ A user can belong to several workspaces (Personal, Business…) and has a role i
 - **Email** (`server/email.ts`): Resend when `RESEND_API_KEY` is set, else printed as `[email:dev]`.
   `onboarding@resend.dev` only delivers to the Resend account's own email; anyone else needs a
   verified domain (not `*.vercel.app`).
+
+### Bank sync (Enable Banking)
+
+Read-only PSD2 account information through Enable Banking, as a second source next to file upload.
+
+- **Bring your own app.** Each user registers their own Enable Banking app (free "restricted
+  production": only accounts they linked, personal use) and pastes the App ID + private key in
+  `/account`. Stored per **user** in `bank_sync_credentials`, the key AES-256-GCM-encrypted under
+  `BANK_SYNC_ENCRYPTION_KEY` and never sent to the client. No Clair-wide Enable Banking secret exists.
+- **One import core.** `normalize.ts` turns API rows into `NormalizedTransaction`s and `ingestRows()`
+  does the rest, exactly as for a file. Per-bank behaviour is in `bank-sync/hints.ts`; only profiles in
+  `BANK_SYNC_PROFILES` offer Connect. A sync run is a `csv_uploads` row with `source = 'bank_sync'`.
+- **Dedup across sources.** `entry_reference` goes to `transactions.provider_ref`, never `external_id`
+  (phase 0b would split a file row from its synced twin). Synced rows match file rows by amount and a
+  ±2-day window, description ignored (phase 4); on a match the ref and counterparty are attached.
+- **Manual sync only** (`POST /api/accounts/[id]/sync`): no cron. The connection signs with the
+  credentials of whoever connected it, so a joint-account member can press Sync now.
+- **Redsys banks** (most of Spain) allow one active authorization per bank login: connecting the same
+  login again ends the earlier session. A reconnect maps accounts back by `identification_hash`.
+- The mapping and its open questions are in `src/lib/server/parsers/README.md` ("API sources").
 
 ### Securities and tax
 

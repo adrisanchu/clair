@@ -1,6 +1,6 @@
 # Clair
 
-Personal finance aggregator for couples. Upload bank CSVs, let AI tag your transactions, and export a clean unified CSV — all in a private, invite-only app.
+Personal finance aggregator for couples. Upload bank CSVs or sync your banks directly, let AI tag your transactions, and export a clean unified CSV — all in a private, invite-only app.
 
 ## Vision
 
@@ -8,7 +8,7 @@ Clair brings clarity to the finances of individuals and families who juggle mult
 
 Three principles guide the product:
 
-1. **No bank integrations.** You upload your own data manually. No credentials, no third-party account access — you decide exactly what goes in.
+1. **Bank integrations on your own terms.** Upload your own files, or sync your banks read-only through your own [Enable Banking](https://enablebanking.com) app: Clair never holds a shared licence, and anyone self-hosting it brings their own credentials. File import stays first-class.
 2. **Your data, always in control.** Import, process, and export freely, so you can keep working with your data from whatever tool you prefer.
 3. **Extensive, incremental features.** Start simple with a single account, and unlock more as your setup grows.
 
@@ -173,7 +173,35 @@ BETTER_AUTH_SECRET=""        # generate: openssl rand -base64 32
 RESEND_API_KEY="re_..."          # optional: without it, emails print to the server console
 EMAIL_FROM="Clair <onboarding@resend.dev>"
 ANTHROPIC_API_KEY="sk-ant-..."   # optional: AI tagging skips without it
+BANK_SYNC_ENCRYPTION_KEY=""      # optional: enables bank sync. openssl rand -base64 32
 ```
+
+### Bank sync (Enable Banking)
+
+Clair can read transactions straight from a bank (PSD2 account information, read-only) instead
+of a file upload. There is no shared Clair app: every person registers their own free Enable
+Banking application and pastes it into Clair, so nobody pays and anyone can self-host.
+
+On the server, set `BANK_SYNC_ENCRYPTION_KEY` (32 random bytes, `openssl rand -base64 32`): it
+encrypts the keys people paste. Without it, bank sync is hidden. Changing it makes every stored
+key unreadable, and people paste theirs again. `.env.test` carries a test-only key.
+
+Each person, once:
+
+1. Sign up at [enablebanking.com](https://enablebanking.com/sign-in/) and open
+   Control Panel → Applications.
+2. Create a **Production** application. Let the browser generate the key: it downloads a `.pem`
+   named after the App ID.
+3. Add the redirect URL shown in Clair under **Your account → Bank sync**
+   (`<ORIGIN>/bank-sync/callback`, for example `https://clair.vercel.app/bank-sync/callback`).
+4. Choose **Activate by linking accounts** and link the accounts to sync. This free "restricted"
+   mode only reaches accounts you link yourself, for personal use.
+5. In Clair, paste the App ID and the `.pem` under **Your account → Bank sync**. Clair tests them
+   against Enable Banking before saving.
+
+Then open a Bankinter or CaixaBank account in Clair → **Connect bank**, log in at the bank, and
+use **Sync now** whenever you want new transactions. The consent lasts up to 180 days; Clair
+warns before it ends. Other banks follow as their sync is verified.
 
 ### Email (Resend)
 
