@@ -4,15 +4,24 @@ import type { Actions, PageServerLoad } from './$types';
 import { auth } from '$lib/server/auth';
 import { describeUserAgent, isMobileUserAgent } from '$lib/user-agent';
 import { MIN_PASSWORD_LENGTH } from '$lib/constants/auth';
+import { BANK_SYNC_CALLBACK_PATH } from '$lib/constants/bank-sync';
+import { isBankSyncConfigured } from '$lib/server/bank-sync/crypto';
+import { getCredentialsInfo } from '$lib/server/bank-sync/credentials';
 
 // Personal settings, the same in every workspace. Everything goes through Better Auth's server
 // API with the request's cookies, so session tokens never reach the browser.
 
-export const load: PageServerLoad = async ({ locals, request }) => {
+export const load: PageServerLoad = async ({ locals, request, url }) => {
 	if (!locals.user || !locals.session) error(401);
 	const sessions = await auth.api.listSessions({ headers: request.headers });
+	const bankSyncConfigured = isBankSyncConfigured();
 	return {
 		profile: { name: locals.user.name, email: locals.user.email },
+		bankSync: {
+			configured: bankSyncConfigured,
+			credentials: bankSyncConfigured ? await getCredentialsInfo(locals.user.id) : null,
+			callbackUrl: `${url.origin}${BANK_SYNC_CALLBACK_PATH}`
+		},
 		sessions: sessions
 			.map((s) => ({
 				id: s.id,

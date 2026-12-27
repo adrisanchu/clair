@@ -15,6 +15,7 @@ import { getAccessibleAccountIds } from '$lib/server/db/access.js';
 import { getEurBalances } from '$lib/server/balance.js';
 import { queryNetInvested } from '$lib/server/db/queries.js';
 import { getProfile } from '$lib/server/parsers/index.js';
+import { getBankSyncState } from '$lib/server/bank-sync/sync.js';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
 	if (!locals.user) error(401);
@@ -77,7 +78,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	]);
 
 	// Joint account: whose money it is (members + shares) and who could be added.
-	const [members, workspaceUsers] = await Promise.all([
+	const [members, workspaceUsers, bankSync] = await Promise.all([
 		db
 			.select({ userId: bankAccountMembers.userId, share: bankAccountMembers.share })
 			.from(bankAccountMembers)
@@ -87,7 +88,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			.from(workspaceMembers)
 			.innerJoin(authUser, eq(authUser.id, workspaceMembers.userId))
 			.where(eq(workspaceMembers.workspaceId, account.workspaceId))
-			.orderBy(asc(authUser.name))
+			.orderBy(asc(authUser.name)),
+		getBankSyncState(account, locals.user.id)
 	]);
 
 	return {
@@ -102,7 +104,11 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		uploads: uploads.map(({ upload: u, uploaderName }) => ({
 			id: u.id,
 			filename: u.filename,
-			profileName: getProfile(u.bankProfileId)?.displayName ?? u.bankProfileId,
+			source: u.source,
+			profileName:
+				u.source === 'bank_sync'
+					? 'Bank sync'
+					: (getProfile(u.bankProfileId)?.displayName ?? u.bankProfileId),
 			uploadedAt: u.uploadedAt,
 			uploadedByMe: u.userId === locals.user!.id,
 			uploaderName,
@@ -122,6 +128,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			share: m.share === null ? null : parseFloat(m.share)
 		})),
 		workspaceUsers,
+		bankSync,
 		currentUserId: locals.user.id,
 		categories: cats,
 		costGroups: groups

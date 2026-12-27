@@ -8,6 +8,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import AppearanceSettings from '$lib/components/account/AppearanceSettings.svelte';
+	import BankSyncSettings from '$lib/components/account/BankSyncSettings.svelte';
 	import { formatRelativeTime } from '$lib/datetime';
 	import { MIN_PASSWORD_LENGTH } from '$lib/constants/auth';
 
@@ -145,6 +146,13 @@
 	</section>
 
 	<AppearanceSettings />
+
+	{#if data.bankSync.configured}
+		<BankSyncSettings
+			credentials={data.bankSync.credentials}
+			callbackUrl={data.bankSync.callbackUrl}
+		/>
+	{/if}
 
 	<section
 		aria-labelledby="acc-sessions"
