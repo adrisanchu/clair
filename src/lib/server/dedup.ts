@@ -3,6 +3,7 @@ import { db } from './db/index.js';
 import { transactions } from './db/schema.js';
 import type { NormalizedTransaction, DedupResult, EnrichmentDelta } from './parsers/types.js';
 import { computeEnrichmentDelta, type EnrichableExisting } from './enrichment.js';
+import { CROSS_SOURCE_DAY_TOLERANCE } from '$lib/constants/bank-sync.js';
 
 /**
  * The subset of an existing transaction the dedup engine needs to decide an action
@@ -23,6 +24,10 @@ interface Candidate extends ExistingRow {
 	description: string;
 	/** The bank's own unique id, when its export has one. */
 	externalId: string | null;
+	/** The bank sync's id for the row (Enable Banking `entry_reference`). */
+	providerRef: string | null;
+	/** `yyyy-MM-dd` of the stored valueDate, or null. */
+	valueDayKey: string | null;
 }
 
 /**
@@ -53,6 +58,16 @@ function instantKeyOf(d: Date): string {
 /** Calendar-day key (`yyyy-MM-dd`, UTC wall clock). */
 function dayKeyOf(d: Date): string {
 	return d.toISOString().slice(0, 10);
+}
+
+/** Whole days between two `yyyy-MM-dd` keys. */
+function daysApart(a: string, b: string): number {
+	return Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+}
+
+/** Shift a `yyyy-MM-dd` key by n days. */
+function shiftDay(day: string, n: number): string {
+	return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** Amounts are stored at 4 dp; compare at the same precision. */
@@ -89,10 +104,20 @@ function resolveExactMatch(existing: ExistingRow, row: NormalizedTransaction): D
  *      different transactions, so no later phase may match them however alike they look.
  *   1. same instant (to the second) + amount + description.
  *   2. same calendar day + amount + description (a date-only export has no time).
+ *   0c. providerRef — a bank sync's id for the row. Same rule as externalId, but kept apart so a
+ *      synced row can still match a file row (which never carries one).
+ *   1. same instant (to the second) + amount + description.
+ *   2. same calendar day + amount + description (a date-only export has no time).
  *   3. amount only, same instant else same day, among rows still unclaimed:
  *      exactly one candidate → `update_desc` (the description changed); more than one →
  *      `review`; none → insert.
- * Anything unmatched is inserted.
+ *   4. synced rows only (they carry a providerRef), against stored rows without one: same
+ *      amount, booking or value day within CROSS_SOURCE_DAY_TOLERANCE, description ignored (a
+ *      bank's API words a row differently from its export). One candidate → the same row;
+ *      more → `review`.
+ * Anything unmatched is inserted. A synced row that matches a stored row without a providerRef
+ * comes back with `attachRef`, so the import stores the ref for the next sync. Phase 3 never
+ * rewrites a description across sources: the stored wording (from the file) is kept.
  *
  * Enrichment (edited Category / Notes / City cells) is diffed on every match; see
  * computeEnrichmentDelta. A same-day twin that the file lists twice but the DB lists once
@@ -113,7 +138,13 @@ export async function classifyBatch(
 		if (d < minDay) minDay = d;
 		if (d > maxDay) maxDay = d;
 	}
+	// Synced rows may sit a couple of days away from their file twin: widen the window for them.
+	if (rows.some((r) => r.providerRef)) {
+		minDay = shiftDay(minDay, -CROSS_SOURCE_DAY_TOLERANCE);
+		maxDay = shiftDay(maxDay, CROSS_SOURCE_DAY_TOLERANCE);
+	}
 	const externalIds = [...new Set(rows.map((r) => r.externalId).filter((x): x is string => !!x))];
+	const providerRefs = [...new Set(rows.map((r) => r.providerRef).filter((x): x is string => !!x))];
 	const internalIds = [...new Set(rows.map((r) => r.internalId).filter((x): x is string => !!x))];
 
 	const loaded = await db
@@ -129,6 +160,8 @@ export async function classifyBatch(
 			amount: transactions.amount,
 			description: transactions.description,
 			externalId: transactions.externalId,
+			providerRef: transactions.providerRef,
+			valueDayKey: sql<string | null>`to_char(${transactions.valueDate}, 'YYYY-MM-DD')`,
 			instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 		})
 		.from(transactions)
@@ -152,13 +185,16 @@ export async function classifyBatch(
 		amount: round4(Number(r.amount)),
 		description: r.description,
 		externalId: r.externalId,
+		providerRef: r.providerRef,
+		valueDayKey: r.valueDayKey,
 		instantKey: r.instantKey,
 		dayKey: r.instantKey.slice(0, 10)
 	}));
 
 	const byId = new Map<string, Candidate>();
 	const byExternalId = new Map<string, Candidate>();
-	if (internalIds.length > 0 || externalIds.length > 0) {
+	const byProviderRef = new Map<string, Candidate>();
+	if (internalIds.length > 0 || externalIds.length > 0 || providerRefs.length > 0) {
 		const idHits = await db
 			.select({
 				id: transactions.id,
@@ -172,13 +208,19 @@ export async function classifyBatch(
 				amount: transactions.amount,
 				description: transactions.description,
 				externalId: transactions.externalId,
+				providerRef: transactions.providerRef,
+				valueDayKey: sql<string | null>`to_char(${transactions.valueDate}, 'YYYY-MM-DD')`,
 				instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 			})
 			.from(transactions)
 			.where(
 				and(
 					eq(transactions.bankAccountId, bankAccountId),
-					or(inArray(transactions.id, internalIds), inArray(transactions.externalId, externalIds))
+					or(
+						inArray(transactions.id, internalIds),
+						inArray(transactions.externalId, externalIds),
+						inArray(transactions.providerRef, providerRefs)
+					)
 				)
 			);
 		for (const r of idHits) {
@@ -189,12 +231,19 @@ export async function classifyBatch(
 			};
 			byId.set(hit.id, hit);
 			if (hit.externalId) byExternalId.set(hit.externalId, hit);
+			if (hit.providerRef) byProviderRef.set(hit.providerRef, hit);
 		}
 	}
 
 	const claimed = new Set<string>();
 	const claim = (c: Candidate) => claimed.add(c.id);
 	const free = (c: Candidate) => !claimed.has(c.id);
+	// A synced row matched to a stored row without a ref: the import stores the ref.
+	const withRef = (c: Candidate, row: NormalizedTransaction, r: DedupResult): DedupResult =>
+		row.providerRef && !c.providerRef ? { ...r, attachRef: true } : r;
+	// A synced row against a stored row that never was (a file row): wording always differs.
+	const crossSource = (c: Candidate, row: NormalizedTransaction) =>
+		!!row.providerRef && !c.providerRef;
 
 	// ── Phase 0: internalId
 	rows.forEach((row, i) => {
@@ -218,8 +267,24 @@ export async function classifyBatch(
 		}
 		seenExternalIds.add(row.externalId);
 	});
+
+	// ── Phase 0c: providerRef
+	const seenProviderRefs = new Set<string>();
+	rows.forEach((row, i) => {
+		if (results[i] || !row.providerRef) return;
+		const c = byProviderRef.get(row.providerRef);
+		if (c && free(c)) {
+			claim(c);
+			results[i] = resolveExactMatch(c, row);
+		} else if (c || seenProviderRefs.has(row.providerRef)) {
+			results[i] = { action: 'skip' }; // the sync returned the same bank row twice
+		}
+		seenProviderRefs.add(row.providerRef);
+	});
+
 	const maybeSame = (c: Candidate, row: NormalizedTransaction) =>
-		!c.externalId || !row.externalId || c.externalId === row.externalId;
+		(!c.externalId || !row.externalId || c.externalId === row.externalId) &&
+		(!c.providerRef || !row.providerRef || c.providerRef === row.providerRef);
 
 	// Helpers for the exact-key phases
 	const rowAmount = (r: NormalizedTransaction) => round4(r.amount);
@@ -242,7 +307,7 @@ export async function classifyBatch(
 			);
 			if (!hit) return;
 			claim(hit);
-			results[i] = resolveExactMatch(hit, row);
+			results[i] = withRef(hit, row, resolveExactMatch(hit, row));
 		});
 	}
 
@@ -263,18 +328,46 @@ export async function classifyBatch(
 		if (candidates.length === 1) {
 			const c = candidates[0];
 			claim(c);
+			if (crossSource(c, row)) {
+				// Same row from the other source: keep the stored description.
+				results[i] = withRef(c, row, resolveExactMatch(c, row));
+				return;
+			}
 			const enrichment = computeEnrichmentDelta(c, row);
 			if (statusTransition(c.status, row.status))
-				results[i] = { action: 'update_status', existingId: c.id, enrichment };
-			else results[i] = { action: 'update_desc', existingId: c.id, enrichment };
+				results[i] = withRef(c, row, { action: 'update_status', existingId: c.id, enrichment });
+			else results[i] = withRef(c, row, { action: 'update_desc', existingId: c.id, enrichment });
 		} else if (candidates.length > 1) {
 			results[i] = { action: 'review' };
-		} else {
-			results[i] = { action: 'insert' };
+		}
+		// No candidate: a synced row gets one more chance in phase 4, anything else is inserted.
+	});
+
+	// ── Phase 4: synced row vs. a file row, a few days apart, description ignored
+	rows.forEach((row, i) => {
+		if (results[i] || !row.providerRef) return;
+		const amt = rowAmount(row);
+		const days = [rowDay(row), row.valueDate ? dayKeyOf(row.valueDate) : null].filter(
+			(d): d is string => !!d
+		);
+		const near = (c: Candidate) =>
+			[c.dayKey, c.valueDayKey]
+				.filter((d): d is string => !!d)
+				.some((cd) => days.some((d) => daysApart(cd, d) <= CROSS_SOURCE_DAY_TOLERANCE));
+		const candidates = pool.filter(
+			(c) => free(c) && !c.providerRef && maybeSame(c, row) && c.amount === amt && near(c)
+		);
+		if (candidates.length === 1) {
+			const c = candidates[0];
+			claim(c);
+			results[i] = withRef(c, row, resolveExactMatch(c, row));
+		} else if (candidates.length > 1) {
+			results[i] = { action: 'review' };
 		}
 	});
 
-	return results.map((r) => r ?? { action: 'insert' });
+	// Array.from, not .map: `results` is sparse and .map skips its holes.
+	return Array.from(results, (r) => r ?? { action: 'insert' });
 }
 
 /**
@@ -308,6 +401,30 @@ export async function applyStatusUpdate(
 			valueDate: row.valueDate,
 			updatedAt: new Date()
 			// Intentionally NOT updating: category, categoryOverride, notes, city, tags
+		})
+		.where(eq(transactions.id, existingId));
+}
+
+/**
+ * Store a synced row's ref on the stored row it matched (one imported from a file), and fill in
+ * what the file lacked: counterparty name and IBAN digits, value date. Never overwrites a value
+ * already there, never touches user fields.
+ */
+export async function applyProviderRef(
+	existingId: string,
+	row: NormalizedTransaction
+): Promise<void> {
+	if (!row.providerRef) return;
+	const name = row.counterpartyName ?? null;
+	await db
+		.update(transactions)
+		.set({
+			providerRef: row.providerRef,
+			counterpartyIbanLast4: sql`COALESCE(${transactions.counterpartyIbanLast4}, ${row.counterpartyIbanLast4 ?? null})`,
+			debtorName: sql`COALESCE(${transactions.debtorName}, ${row.amount >= 0 ? name : null})`,
+			creditorName: sql`COALESCE(${transactions.creditorName}, ${row.amount < 0 ? name : null})`,
+			valueDate: sql`COALESCE(${transactions.valueDate}, ${row.valueDate?.toISOString() ?? null}::timestamp)`,
+			updatedAt: new Date()
 		})
 		.where(eq(transactions.id, existingId));
 }
@@ -361,7 +478,7 @@ export async function applyEnrichmentUpdate(
  * Updates / Review breakdown the import will produce — without writing anything.
  *
  * The action → bucket mapping MUST stay in sync with the import loop in
- * routes/api/accounts/[id]/import/+server.ts:
+ * server/import/ingest.ts:
  *   insert → new · review → review ·
  *   update_status|update_desc|update_enrichment → update · skip → duplicate
  */
