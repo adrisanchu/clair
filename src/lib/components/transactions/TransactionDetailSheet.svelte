@@ -10,11 +10,13 @@
 	import Amount from '$lib/components/Amount.svelte';
 	import CostGroupSelector from '$lib/components/CostGroupSelector.svelte';
 	import AiMark from '$lib/components/ai/AiMark.svelte';
+	import KindMark from '$lib/components/KindMark.svelte';
+	import { CATEGORY_KIND_EFFECT, kindOfLabel } from '$lib/constants/categories';
 	import TransactionShares from '$lib/components/transactions/TransactionShares.svelte';
 	import TransactionLinks from '$lib/components/transactions/TransactionLinks.svelte';
 	import { page } from '$app/state';
 	import type { TxRow } from '$lib/server/db/queries';
-	import type { CostGroupRow } from '$lib/types';
+	import type { CategoryRow, CostGroupRow } from '$lib/types';
 
 	interface Props {
 		/** The transaction to view/edit. When set, the sheet opens. */
@@ -22,6 +24,8 @@
 		open?: boolean;
 		/** Workspace cost groups, for the assignment selector. */
 		costGroups?: CostGroupRow[];
+		/** Workspace categories, to say how the category counts in reports. */
+		categories?: CategoryRow[];
 		/** Called after a successful save (in addition to invalidateAll). */
 		onsaved?: () => void;
 		/** Open the reconcile dialog for this transaction (manual transfer/conversion link). */
@@ -34,6 +38,7 @@
 		tx = null,
 		open = $bindable(false),
 		costGroups = [],
+		categories = [],
 		onsaved,
 		onlink,
 		focusLinks = false
@@ -81,6 +86,13 @@
 
 	const effectiveCategory = $derived(
 		tx ? (tx.categoryOverride ?? tx.category ?? tx.categoryAI ?? '—') : '—'
+	);
+	// How the category counts in reports. Movements and the opening balance never count, so
+	// saying "counts as spending" there would be wrong.
+	const categoryKind = $derived(
+		tx && !tx.isTransfer && !tx.isConversionLeg && !tx.isOpeningBalance
+			? kindOfLabel(effectiveCategory, categories)
+			: null
 	);
 	// Same provenance rule as the table chip (CategorySelector).
 	const aiSuggested = $derived(!!tx && !tx.categoryOverride && !tx.category && !!tx.categoryAI);
@@ -276,6 +288,14 @@
 					<dt class="text-text-tertiary">Category</dt>
 					<dd class="text-right text-text-secondary">
 						{effectiveCategory}
+						{#if categoryKind}
+							<span
+								class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary"
+							>
+								<KindMark kind={categoryKind} size={10} showExpense />
+								{CATEGORY_KIND_EFFECT[categoryKind]}
+							</span>
+						{/if}
 						{#if aiSuggested}
 							<span
 								class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-text-tertiary"

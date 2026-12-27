@@ -1,6 +1,9 @@
 <script lang="ts">
 	import * as Popover from '$lib/components/ui/popover';
-	import { Tag, ChevronsUpDown, Check } from '@lucide/svelte';
+	import { Tag, ChevronsUpDown } from '@lucide/svelte';
+	import CategoryOptions from '$lib/components/CategoryOptions.svelte';
+	import KindMark from '$lib/components/KindMark.svelte';
+	import { kindOfLabel } from '$lib/constants/categories';
 	import { cn } from '$lib/utils';
 	import type { CategoryRow } from '$lib/types';
 
@@ -16,13 +19,7 @@
 	let open = $state(false);
 
 	const selected = $derived(categories.find((c) => c.name === value) ?? null);
-
-	// Parents with their children, for the indented tree.
-	const grouped = $derived(
-		categories
-			.filter((c) => c.parentId === null)
-			.map((p) => ({ ...p, children: categories.filter((c) => c.parentId === p.id) }))
-	);
+	const selectedKind = $derived(kindOfLabel(value, categories));
 
 	function select(name: string | null) {
 		open = false;
@@ -33,7 +30,7 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		class={cn(
-			'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-2.5 py-1.5 text-sm shadow-xs outline-none transition-[color,box-shadow]',
+			'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-2.5 py-1.5 text-sm shadow-xs transition-[color,box-shadow] outline-none',
 			'focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
 			disabled && 'pointer-events-none opacity-50'
 		)}
@@ -44,6 +41,9 @@
 				<span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background-color: {selected.color}"
 				></span>
 				<span class="truncate text-text-primary">{selected.name}</span>
+				{#if selectedKind}
+					<KindMark kind={selectedKind} size={12} withLabel class="text-xs text-text-tertiary" />
+				{/if}
 			{:else if value}
 				<!-- Assigned to a name with no registry entry — still show it. -->
 				<Tag size={13} class="shrink-0 text-text-tertiary" />
@@ -74,43 +74,13 @@
 			<div class="-mx-1 my-1 h-px bg-border"></div>
 		{/if}
 
-		{#each grouped as parent (parent.id)}
-			<button
-				type="button"
-				onclick={() => select(parent.name)}
-				class={cn(
-					'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs outline-none hover:bg-surface-sunken',
-					value === parent.name ? 'font-medium text-text-primary' : 'text-text-secondary'
-				)}
-			>
-				<span class="h-1.5 w-1.5 shrink-0 rounded-full" style="background-color: {parent.color}"
-				></span>
-				<span class="min-w-0 flex-1 truncate">{parent.name}</span>
-				{#if value === parent.name}
-					<Check size={13} class="shrink-0 text-primary-500" />
-				{/if}
-			</button>
-			{#each parent.children as child (child.id)}
-				<button
-					type="button"
-					onclick={() => select(child.name)}
-					class={cn(
-						'flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 pl-6 text-left text-xs outline-none hover:bg-surface-sunken',
-						value === child.name ? 'font-medium text-text-primary' : 'text-text-secondary'
-					)}
-				>
-					<span class="h-1.5 w-1.5 shrink-0 rounded-full" style="background-color: {child.color}"
-					></span>
-					<span class="min-w-0 flex-1 truncate">{child.name}</span>
-					{#if value === child.name}
-						<Check size={13} class="shrink-0 text-primary-500" />
-					{/if}
-				</button>
-			{/each}
-		{/each}
-
-		{#if grouped.length === 0}
-			<p class="px-2.5 py-2 text-xs text-text-tertiary">No categories yet. Create them in Settings.</p>
-		{/if}
+		<!-- Category tree, grouped by kind -->
+		<CategoryOptions
+			{categories}
+			selected={value}
+			onselect={select}
+			showCheck
+			emptyText="No categories yet. Create them in Settings."
+		/>
 	</Popover.Content>
 </Popover.Root>

@@ -3,6 +3,9 @@
 	import * as Popover from '$lib/components/ui/popover';
 	import { Badge } from '$lib/components/ui/badge';
 	import AiMark from '$lib/components/ai/AiMark.svelte';
+	import CategoryOptions from '$lib/components/CategoryOptions.svelte';
+	import KindMark from '$lib/components/KindMark.svelte';
+	import { kindOfLabel } from '$lib/constants/categories';
 	import { cn } from '$lib/utils';
 	import type { CategoryRow } from '$lib/types';
 
@@ -48,13 +51,8 @@
 	);
 
 	const effectiveCat = $derived(categories.find((c) => c.name === effective) ?? null);
-
-	// Build grouped list: parents with their children
-	const grouped = $derived(
-		categories
-			.filter((c) => c.parentId === null)
-			.map((p) => ({ ...p, children: categories.filter((c) => c.parentId === p.id) }))
-	);
+	// Income / investment rows carry the kind glyph in the chip; spending stays unmarked.
+	const effectiveKindValue = $derived(kindOfLabel(effective, categories));
 
 	async function select(name: string | null) {
 		open = false;
@@ -95,7 +93,10 @@
 						class="max-w-full min-w-0 shrink truncate px-1 text-[10px] font-medium transition-opacity group-hover:opacity-70 md:px-2 md:text-[11px]"
 						style="background-color: {effectiveCat.color}26; color: {effectiveCat.color}; border-color: {effectiveCat.color}40;"
 					>
-						{effective}
+						{#if effectiveKindValue}
+							<KindMark kind={effectiveKindValue} size={10} />
+						{/if}
+						<span class="min-w-0 truncate">{effective}</span>
 					</Badge>
 				{:else}
 					<Badge
@@ -130,11 +131,14 @@
 	>
 		<!-- AI provenance: explain the spark and offer a one-click confirm -->
 		{#if aiSuggested && categoryAI}
-			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-secondary">
+			<div
+				class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-secondary"
+			>
 				<AiMark size={10} />
 				<span class="min-w-0 flex-1 truncate">
 					AI suggested{#if confidencePct != null}
-						<span class="ml-1 font-mono text-text-tertiary tabular-nums">{confidencePct}%</span>{/if}
+						<span class="ml-1 font-mono text-text-tertiary tabular-nums">{confidencePct}%</span
+						>{/if}
 				</span>
 				<button
 					onclick={() => select(categoryAI)}
@@ -145,7 +149,9 @@
 			</div>
 			<div class="-mx-1 my-1 h-px bg-border"></div>
 		{:else if aiUnsure}
-			<div class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-tertiary">
+			<div
+				class="flex items-center gap-1.5 px-2.5 py-1 text-[11px] whitespace-nowrap text-text-tertiary"
+			>
 				<AiMark size={10} variant="unsure" />
 				<span class="min-w-0 truncate">AI unsure — pick one</span>
 			</div>
@@ -163,36 +169,7 @@
 			<div class="-mx-1 my-1 h-px bg-border"></div>
 		{/if}
 
-		<!-- Category tree -->
-		{#each grouped as parent}
-			<button
-				onclick={() => select(parent.name)}
-				class={cn(
-					'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs outline-none hover:bg-surface-sunken',
-					effective === parent.name ? 'font-medium text-text-primary' : 'text-text-secondary'
-				)}
-			>
-				<span class="h-1.5 w-1.5 shrink-0 rounded-full" style="background-color: {parent.color}"
-				></span>
-				{parent.name}
-			</button>
-			{#each parent.children as child}
-				<button
-					onclick={() => select(child.name)}
-					class={cn(
-						'flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 pl-6 text-left text-xs outline-none hover:bg-surface-sunken',
-						effective === child.name ? 'font-medium text-text-primary' : 'text-text-secondary'
-					)}
-				>
-					<span class="h-1.5 w-1.5 shrink-0 rounded-full" style="background-color: {child.color}"
-					></span>
-					{child.name}
-				</button>
-			{/each}
-		{/each}
-
-		{#if grouped.length === 0}
-			<p class="px-2.5 py-2 text-xs text-text-tertiary">No categories yet</p>
-		{/if}
+		<!-- Category tree, grouped by kind -->
+		<CategoryOptions {categories} selected={effective} onselect={select} />
 	</Popover.Content>
 </Popover.Root>

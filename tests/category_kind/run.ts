@@ -16,6 +16,8 @@ import {
 	effectiveKind,
 	kindAfterMove,
 	isCategoryKind,
+	groupCategoriesByKind,
+	kindOfLabel,
 	type CategoryKind
 } from '../../src/lib/constants/categories.js';
 import {
@@ -23,6 +25,7 @@ import {
 	buildCostGroupDetail,
 	buildTimeSeries,
 	buildInvestmentSeries,
+	buildMoneySummary,
 	bucketStart,
 	INVESTMENT_SERIES,
 	type CategoryLite
@@ -173,6 +176,59 @@ check(
 	'returns need an investment parent (income under expense parent ≠ return)',
 	buildInvestmentSeries(tsRows, noInvestCats) === null
 );
+
+console.log('\n── buildMoneySummary ─────────────────────────────────────────');
+// Same sums as the donut test, plus a refund-heavy expense bucket.
+const summary = buildMoneySummary([...sums, { label: 'Home', net: 0 }], cats);
+check('earned = Σ income-kind (incl. returns and an income sub under an expense parent)', near(summary.earned, 2500 + 8.9 + 150), String(summary.earned));
+check('spent = the donut total', near(summary.spent, donut.total), String(summary.spent));
+check('invested = −Σ investment-kind', near(summary.invested, 1840.73), String(summary.invested));
+const allNet = sums.reduce((t, r) => t + r.net, 0);
+check('left over = Σ every net', near(summary.leftOver, allNet), String(summary.leftOver));
+check('nothing unexplained when no expense bucket is a net inflow', near(summary.other, 0), String(summary.other));
+const withRefund = buildMoneySummary([...sums, { label: 'Groceries', net: 200 }], cats);
+check(
+	'a net-inflow expense bucket shows up as "other", not as spending',
+	near(withRefund.spent, 435 - 120) && near(withRefund.other, 80),
+	`spent=${withRefund.spent} other=${withRefund.other}`
+);
+
+console.log('\n── groupCategoriesByKind ─────────────────────────────────────');
+const sorted = cats.map((c, i) => ({ ...c, sortOrder: 10 - i })); // reverse of declaration order
+const groups = groupCategoriesByKind(sorted);
+check(
+	'groups in expense → income → investment order',
+	JSON.stringify(groups.map((g) => g.kind)) === JSON.stringify(['expense', 'income', 'investment'])
+);
+check(
+	'parents sorted by sortOrder within a group',
+	JSON.stringify(groups[0].parents.map((p) => p.name)) === JSON.stringify(['Home', 'Groceries'])
+);
+const invGroup = groups.find((g) => g.kind === 'investment');
+check(
+	'children stay under their parent, sorted, with their effective kind',
+	JSON.stringify(invGroup?.parents[0].children.map((c) => [c.name, c.effectiveKind])) ===
+		JSON.stringify([
+			['Returns', 'income'],
+			['Funds', 'investment']
+		])
+);
+check(
+	'an income child under an expense parent stays in Spending',
+	groups[0].parents.find((p) => p.name === 'Home')?.children[0]?.effectiveKind === 'income'
+);
+check(
+	'empty groups are dropped',
+	JSON.stringify(groupCategoriesByKind(cats.filter((c) => c.id === 'g')).map((g) => g.kind)) ===
+		JSON.stringify(['expense'])
+);
+
+console.log('\n── kindOfLabel ───────────────────────────────────────────────');
+check('top-level label', kindOfLabel('Ingresos', cats) === 'income');
+check('inheriting subcategory', kindOfLabel('Funds', cats) === 'investment');
+check('overriding subcategory', kindOfLabel('Side gigs', cats) === 'income');
+check('unknown label → null (nothing to explain)', kindOfLabel('Unmapped bank label', cats) === null);
+check('no label → null', kindOfLabel(null, cats) === null);
 
 console.log('\n── bucketStart (matches Postgres DATE_TRUNC) ─────────────────');
 check('month', bucketStart(new Date('2026-06-14T10:00:00Z'), 'month') === '2026-06-01');

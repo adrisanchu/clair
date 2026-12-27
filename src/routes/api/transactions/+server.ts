@@ -4,7 +4,7 @@ import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
 import { bankAccounts, transactions } from '$lib/server/db/schema.js';
 import { getFullAccessAccountIds } from '$lib/server/db/access.js';
-import { queryTransactions, type TxFilter } from '$lib/server/db/queries.js';
+import { queryTransactions, parseTxFilter } from '$lib/server/db/queries.js';
 import { refreshAccountDerived } from '$lib/server/balance.js';
 import { detectAndLinkTransfers } from '$lib/server/transfer-detector.js';
 import { toUtcDate } from '$lib/datetime.js';
@@ -26,7 +26,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
 	const q = url.searchParams.get('q') ?? '';
 	const accountIds = url.searchParams.getAll('accountId');
-	const filter = (url.searchParams.get('filter') ?? 'all') as TxFilter;
+	const filter = parseTxFilter(url.searchParams.get('filter'));
 	const page = Math.max(1, parseInt(url.searchParams.get('page') ?? '1'));
 
 	const result = await queryTransactions({ accessibleIds, q, accountIds, filter, page });
