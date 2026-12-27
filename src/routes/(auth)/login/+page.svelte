@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import type { ActionData } from './$types';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -11,6 +12,10 @@
 
 	let showPassword = $state(false);
 	let loading = $state(false);
+
+	// Keep ?next= (e.g. back to an invite) through the form post.
+	const next = $derived(page.url.searchParams.get('next'));
+	const signInAction = $derived(next ? `?/signIn&next=${encodeURIComponent(next)}` : '?/signIn');
 </script>
 
 <div class="flex min-h-screen flex-col items-center justify-center bg-primary-50 px-4 py-12">
@@ -31,7 +36,7 @@
 			<!-- Form -->
 			<form
 				method="POST"
-				action="?/signIn"
+				action={signInAction}
 				use:enhance={() => {
 					loading = true;
 					return async ({ update }) => {
