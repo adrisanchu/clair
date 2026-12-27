@@ -1,0 +1,341 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import { db } from '$lib/server/db/index.js';
+import {
+	bankAccountLinks,
+	bankAccounts,
+	bankAuthRequests,
+	bankConnections,
+	type BankSessionAccount
+} from '$lib/server/db/schema.js';
+import {
+	ASPSP_CACHE_TTL_MS,
+	BANK_AUTH_REQUEST_TTL_MIN,
+	BANK_SYNC_CALLBACK_PATH,
+	EB_DEFAULT_CONSENT_DAYS
+} from '$lib/constants/bank-sync.js';
+import {
+	createSession,
+	deleteSession,
+	EbError,
+	getAspsps,
+	startAuth,
+	type EbCredentials
+} from './client.js';
+import { loadCredentials } from './credentials.js';
+import type { EbAccount, EbAspsp } from './types.js';
+
+// ─── Connecting a bank ─────────────────────────────────────────────────────
+// 1. startConnection: remember a random `state` (hashed), ask Enable Banking for the bank's
+//    login URL, send the user there.
+// 2. The bank sends the user back to BANK_SYNC_CALLBACK_PATH with `code` + `state`:
+//    completeConnection turns the code into a session and links the Clair account to one of the
+//    session's bank accounts (automatically when there is one, or on a reconnect).
+// 3. linkAccount: the user's pick when the session has several accounts.
+
+export class BankSyncError extends Error {
+	constructor(
+		message: string,
+		readonly status = 400
+	) {
+		super(message);
+	}
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export async function requireCredentials(userId: string): Promise<EbCredentials> {
+	const creds = await loadCredentials(userId);
+	if (!creds) throw new BankSyncError('Set up your Enable Banking app in Account first', 409);
+	return creds;
+}
+
+// ── Bank list ──────────────────────────────────────────────────────────────
+
+const aspspCache = new Map<string, { at: number; list: EbAspsp[] }>();
+
+export async function listAspsps(creds: EbCredentials, country: string): Promise<EbAspsp[]> {
+	const key = `${creds.appId}:${country}`;
+	const hit = aspspCache.get(key);
+	if (hit && Date.now() - hit.at < ASPSP_CACHE_TTL_MS) return hit.list;
+	const list = await getAspsps(creds, country);
+	aspspCache.set(key, { at: Date.now(), list });
+	return list;
+}
+
+// ── 1. Start ───────────────────────────────────────────────────────────────
+
+export async function startConnection(opts: {
+	userId: string;
+	account: typeof bankAccounts.$inferSelect;
+	aspspName: string;
+	aspspCountry: string;
+	origin: string;
+}): Promise<{ url: string }> {
+	const creds = await requireCredentials(opts.userId);
+
+	const aspsps = await listAspsps(creds, opts.aspspCountry);
+	const aspsp = aspsps.find((a) => a.name === opts.aspspName);
+	if (!aspsp) throw new BankSyncError(`Unknown bank: ${opts.aspspName}`);
+
+	// Ask for the longest consent the bank allows, up to the PSD2 maximum.
+	const maxSeconds = aspsp.maximum_consent_validity ?? EB_DEFAULT_CONSENT_DAYS * 86_400;
+	const seconds = Math.min(maxSeconds, EB_DEFAULT_CONSENT_DAYS * 86_400);
+	const validUntil = new Date(Date.now() + seconds * 1000);
+
+	const state = randomBytes(32).toString('base64url');
+	await db.insert(bankAuthRequests).values({
+		stateHash: sha256(state),
+		userId: opts.userId,
+		workspaceId: opts.account.workspaceId,
+		bankAccountId: opts.account.id,
+		aspspName: aspsp.name,
+		aspspCountry: aspsp.country,
+		expiresAt: new Date(Date.now() + BANK_AUTH_REQUEST_TTL_MIN * 60_000)
+	});
+
+	const res = await startAuth(creds, {
+		access: { valid_until: validUntil.toISOString() },
+		aspsp: { name: aspsp.name, country: aspsp.country },
+		state,
+		redirect_url: `${opts.origin}${BANK_SYNC_CALLBACK_PATH}`,
+		psu_type: 'personal',
+		language: 'es'
+	});
+	return { url: res.url };
+}
+
+// ── 2. Back from the bank ──────────────────────────────────────────────────
+
+function maskAccount(a: EbAccount): BankSessionAccount {
+	const iban = a.account_id?.iban?.replace(/\s/g, '') ?? null;
+	return {
+		uid: a.uid ?? '',
+		identificationHash: a.identification_hash ?? null,
+		name: a.name ?? a.product ?? a.details ?? null,
+		currency: a.currency ?? null,
+		ibanLast4: iban && iban.length >= 4 ? iban.slice(-4) : null
+	};
+}
+
+export interface CompletedConnection {
+	requestId: string;
+	bankAccountId: string;
+	/** True when the Clair account is linked; false when the user must pick an account. */
+	linked: boolean;
+	accounts: BankSessionAccount[];
+}
+
+export async function completeConnection(opts: {
+	userId: string;
+	state: string;
+	code: string;
+}): Promise<CompletedConnection> {
+	const request = await db.query.bankAuthRequests.findFirst({
+		where: and(
+			eq(bankAuthRequests.stateHash, sha256(opts.state)),
+			eq(bankAuthRequests.userId, opts.userId),
+			isNull(bankAuthRequests.usedAt),
+			gt(bankAuthRequests.expiresAt, new Date())
+		)
+	});
+	if (!request)
+		throw new BankSyncError('This bank login link expired or was already used. Try again.');
+
+	// One use: mark it before anything else can replay the code.
+	await db
+		.update(bankAuthRequests)
+		.set({ usedAt: new Date() })
+		.where(eq(bankAuthRequests.id, request.id));
+
+	const creds = await requireCredentials(opts.userId);
+	const session = await createSession(creds, opts.code);
+	const accounts = session.accounts.map(maskAccount).filter((a) => a.uid);
+	if (accounts.length === 0) {
+		await deleteSession(creds, session.session_id).catch(() => {});
+		throw new BankSyncError('The bank did not share any account. Try again and select an account.');
+	}
+
+	const [connection] = await db
+		.insert(bankConnections)
+		.values({
+			userId: opts.userId,
+			workspaceId: request.workspaceId,
+			aspspName: session.aspsp?.name ?? request.aspspName,
+			aspspCountry: session.aspsp?.country ?? request.aspspCountry,
+			sessionId: session.session_id,
+			validUntil: session.access?.valid_until ? new Date(session.access.valid_until) : null
+		})
+		.returning({ id: bankConnections.id });
+
+	await db
+		.update(bankAuthRequests)
+		.set({ connectionId: connection.id, sessionAccounts: accounts })
+		.where(eq(bankAuthRequests.id, request.id));
+
+	// Reconnect: every account already linked through this user's earlier connections to the same
+	// bank moves to the new session, matched by its stable identification hash.
+	await relinkByHash(opts.userId, connection.id, request.aspspName, accounts);
+
+	const current = await db.query.bankAccountLinks.findFirst({
+		where: eq(bankAccountLinks.bankAccountId, request.bankAccountId)
+	});
+	let linked = current?.connectionId === connection.id;
+	if (!linked && accounts.length === 1) {
+		await upsertLink(request.bankAccountId, connection.id, accounts[0]);
+		linked = true;
+	}
+	await dropEmptyConnections(opts.userId, creds);
+
+	return { requestId: request.id, bankAccountId: request.bankAccountId, linked, accounts };
+}
+
+async function relinkByHash(
+	userId: string,
+	connectionId: string,
+	aspspName: string,
+	accounts: BankSessionAccount[]
+): Promise<void> {
+	const byHash = new Map(
+		accounts.filter((a) => a.identificationHash).map((a) => [a.identificationHash!, a])
+	);
+	if (byHash.size === 0) return;
+	const links = await db
+		.select({ link: bankAccountLinks, connection: bankConnections })
+		.from(bankAccountLinks)
+		.innerJoin(bankConnections, eq(bankAccountLinks.connectionId, bankConnections.id))
+		.where(and(eq(bankConnections.userId, userId), eq(bankConnections.aspspName, aspspName)));
+	for (const { link } of links) {
+		const match = link.identificationHash ? byHash.get(link.identificationHash) : undefined;
+		if (match && link.connectionId !== connectionId)
+			await db
+				.update(bankAccountLinks)
+				.set({ connectionId, accountUid: match.uid })
+				.where(eq(bankAccountLinks.id, link.id));
+	}
+}
+
+async function upsertLink(
+	bankAccountId: string,
+	connectionId: string,
+	account: BankSessionAccount
+) {
+	const values = {
+		bankAccountId,
+		connectionId,
+		accountUid: account.uid,
+		identificationHash: account.identificationHash
+	};
+	await db
+		.insert(bankAccountLinks)
+		.values(values)
+		.onConflictDoUpdate({
+			target: bankAccountLinks.bankAccountId,
+			// A different bank account: start its sync window over.
+			set: { ...values, syncedThrough: null, lastSyncedAt: null }
+		});
+	// Remember the account's IBAN digits for transfer matching when Clair has none yet.
+	if (account.ibanLast4)
+		await db
+			.update(bankAccounts)
+			.set({ ibanLast4: account.ibanLast4 })
+			.where(and(eq(bankAccounts.id, bankAccountId), isNull(bankAccounts.ibanLast4)));
+}
+
+/** Connections of this user that no account uses any more: close at the bank, then delete. */
+async function dropEmptyConnections(userId: string, creds: EbCredentials | null) {
+	const conns = await db.query.bankConnections.findMany({
+		where: eq(bankConnections.userId, userId),
+		with: { links: { columns: { id: true } } }
+	});
+	// Keep connections still waiting for the user's account pick (created in the last hour).
+	const recent = Date.now() - 60 * 60_000;
+	for (const c of conns) {
+		if (c.links.length > 0 || c.createdAt.getTime() > recent) continue;
+		if (creds) await deleteSession(creds, c.sessionId).catch(() => {});
+		await db.delete(bankConnections).where(eq(bankConnections.id, c.id));
+	}
+}
+
+// ── 3. The user's pick ─────────────────────────────────────────────────────
+
+export async function getPendingPick(userId: string, requestId: string) {
+	const request = await db.query.bankAuthRequests.findFirst({
+		where: and(eq(bankAuthRequests.id, requestId), eq(bankAuthRequests.userId, userId))
+	});
+	if (!request?.connectionId || !request.sessionAccounts) return null;
+	const account = await db.query.bankAccounts.findFirst({
+		where: eq(bankAccounts.id, request.bankAccountId),
+		columns: { id: true, displayName: true, ibanLast4: true }
+	});
+	if (!account) return null;
+	return { request, account, accounts: request.sessionAccounts };
+}
+
+export async function linkAccount(opts: {
+	userId: string;
+	requestId: string;
+	uid: string;
+	confirmMismatch: boolean;
+}): Promise<{ bankAccountId: string }> {
+	const pick = await getPendingPick(opts.userId, opts.requestId);
+	if (!pick) throw new BankSyncError('This bank connection is no longer pending', 404);
+	const chosen = pick.accounts.find((a) => a.uid === opts.uid);
+	if (!chosen) throw new BankSyncError('Unknown bank account');
+	if (
+		!opts.confirmMismatch &&
+		pick.account.ibanLast4 &&
+		chosen.ibanLast4 &&
+		pick.account.ibanLast4 !== chosen.ibanLast4
+	)
+		throw new BankSyncError(
+			`That account ends in ${chosen.ibanLast4}, but ${pick.account.displayName} ends in ${pick.account.ibanLast4}.`,
+			409
+		);
+	await upsertLink(pick.account.id, pick.request.connectionId!, chosen);
+	return { bankAccountId: pick.account.id };
+}
+
+// ── Disconnect ─────────────────────────────────────────────────────────────
+
+/** Stop syncing an account. Its transactions stay; the bank session closes when unused. */
+export async function disconnectAccount(bankAccountId: string): Promise<void> {
+	const link = await db.query.bankAccountLinks.findFirst({
+		where: eq(bankAccountLinks.bankAccountId, bankAccountId),
+		with: { connection: true }
+	});
+	if (!link) return;
+	await db.delete(bankAccountLinks).where(eq(bankAccountLinks.id, link.id));
+	const others = await db.query.bankAccountLinks.findFirst({
+		where: eq(bankAccountLinks.connectionId, link.connectionId),
+		columns: { id: true }
+	});
+	if (others) return;
+	const creds = await loadCredentials(link.connection.userId).catch(() => null);
+	if (creds) await deleteSession(creds, link.connection.sessionId).catch(() => {});
+	await db.delete(bankConnections).where(eq(bankConnections.id, link.connectionId));
+}
+
+/** Before a user removes their app: close every session it opened (links go with them). */
+export async function disconnectAllForUser(userId: string): Promise<void> {
+	const creds = await loadCredentials(userId).catch(() => null);
+	const conns = await db.query.bankConnections.findMany({
+		where: eq(bankConnections.userId, userId)
+	});
+	for (const c of conns) {
+		if (creds) await deleteSession(creds, c.sessionId).catch(() => {});
+		await db.delete(bankConnections).where(eq(bankConnections.id, c.id));
+	}
+}
+
+/** Turn an API failure into a message for the user. */
+export function describeError(e: unknown): string {
+	if (e instanceof BankSyncError) return e.message;
+	if (e instanceof EbError) {
+		if (e.sessionGone) return 'The bank consent has expired or was revoked. Reconnect the account.';
+		if (e.code === 'RATE_LIMITED')
+			return 'The bank limits how often Clair can read it. Try again later.';
+		return `Enable Banking: ${e.message}`;
+	}
+	return e instanceof Error ? e.message : 'Unknown error';
+}

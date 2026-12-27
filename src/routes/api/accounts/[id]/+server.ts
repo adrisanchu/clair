@@ -3,6 +3,7 @@ import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
 import { bankAccountMembers, bankAccounts } from '$lib/server/db/schema.js';
+import { disconnectAccount } from '$lib/server/bank-sync/connections.js';
 
 async function getOwnedAccount(accountId: string, userId: string) {
 	const account = await db.query.bankAccounts.findFirst({
@@ -84,6 +85,8 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
 
 	await getOwnedAccount(params.id, locals.user.id);
 
+	// Close the bank session first if this was its last account (the link would cascade anyway).
+	await disconnectAccount(params.id);
 	await db.delete(bankAccounts).where(eq(bankAccounts.id, params.id));
 
 	return new Response(null, { status: 204 });
