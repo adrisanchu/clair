@@ -9,6 +9,9 @@
  *  E. A stale pointer (removed from the workspace) falls back to another membership, or to none.
  *  F. Invites: validation, member cap (pending invites count), duplicates, existing members,
  *     revoke, accept (right email only, once), expiry, and the sign-up gate's lookup.
+ *  G. Removing members: owner only, never the last owner, not while they own accounts; their
+ *     joint-account and per-transaction shares go, explicit splits reset to equal.
+ *  H. Deleting a workspace: owner only, refused while it has bank accounts; you land elsewhere.
  *
  * Needs the seeded owner + partner (npm run test:db:reset). Cleans up what it creates.
  *
@@ -27,7 +30,17 @@ const inv = await import('../../src/lib/server/invites.js');
 
 const client = postgres(DATABASE_URL);
 const schema = await import('../../src/lib/server/db/schema.js');
-const { authUser, workspaces, workspaceMembers, categories, bankAccounts, invites } = schema;
+const {
+	authUser,
+	workspaces,
+	workspaceMembers,
+	categories,
+	bankAccounts,
+	bankAccountMembers,
+	transactions,
+	transactionShares,
+	invites
+} = schema;
 const db = drizzle(client, { schema });
 
 let failures = 0;
@@ -47,6 +60,24 @@ if (!me?.workspaceId || !partner) {
 }
 const home = me.workspaceId;
 const created: string[] = [];
+const accountIds: string[] = [];
+
+async function account(workspaceId: string, owner: string, name: string) {
+	const [a] = await db
+		.insert(bankAccounts)
+		.values({
+			ownerUserId: owner,
+			workspaceId,
+			displayName: `__WS__${name}`,
+			institutionName: 'Test',
+			bankProfileId: 'caixabank_es',
+			currency: 'EUR',
+			visibility: 'full'
+		})
+		.returning({ id: bankAccounts.id });
+	accountIds.push(a.id);
+	return a.id;
+}
 
 try {
 	console.log('A. Seeded memberships');
@@ -203,6 +234,80 @@ try {
 		);
 		check('revoke from another workspace refused', !(await inv.revokeInvite(home, old.id)));
 	}
+
+	console.log('G. Removing members');
+	const OWNER = { userId: me.id, role: 'owner' as const };
+	check(
+		'a member cannot remove the owner',
+		(await ws.removeMember(home, me.id, { userId: partner.id, role: 'member' })).ok === false
+	);
+	check('the last owner cannot leave', (await ws.removeMember(room, me.id, OWNER)).ok === false);
+	const theirs2 = await account(room, partner.id, 'Partner card');
+	const blockedRemoval = await ws.removeMember(room, partner.id, OWNER);
+	check(
+		'refused while they own an account',
+		!blockedRemoval.ok &&
+			blockedRemoval.error === 'owns_accounts' &&
+			blockedRemoval.accounts[0] === '__WS__Partner card'
+	);
+	await db.delete(bankAccounts).where(eq(bankAccounts.id, theirs2));
+
+	const joint = await account(room, me.id, 'Joint');
+	await db.insert(bankAccountMembers).values([
+		{ bankAccountId: joint, userId: me.id, share: '0.7000' },
+		{ bankAccountId: joint, userId: partner.id, share: '0.3000' }
+	]);
+	const [tx1] = await db
+		.insert(transactions)
+		.values({
+			bankAccountId: joint,
+			payerUserId: me.id,
+			accountingDate: new Date('2026-06-01T00:00:00'),
+			amount: '-40.0000',
+			currency: 'EUR',
+			description: '__WS__DINNER',
+			status: 'posted'
+		})
+		.returning({ id: transactions.id });
+	await db.insert(transactionShares).values([
+		{ transactionId: tx1.id, userId: me.id, share: '0.5000' },
+		{ transactionId: tx1.id, userId: partner.id, share: '0.5000' }
+	]);
+	const removed = await ws.removeMember(room, partner.id, OWNER);
+	check('owner removes the member', removed.ok);
+	check('membership gone', (await ws.getMembership(partner.id, room)) === null);
+	const left = await db
+		.select()
+		.from(bankAccountMembers)
+		.where(eq(bankAccountMembers.bankAccountId, joint));
+	check(
+		'joint account keeps only me, split reset',
+		left.length === 1 && left[0].userId === me.id && left[0].share === null
+	);
+	const sharesLeft = await db
+		.select()
+		.from(transactionShares)
+		.where(eq(transactionShares.transactionId, tx1.id));
+	check('transaction override dropped', sharesLeft.length === 0);
+	check('not a member any more', !(await ws.removeMember(room, partner.id, OWNER)).ok);
+
+	console.log('H. Deleting a workspace');
+	const withAccounts = await ws.deleteWorkspace(room, me.id);
+	check('refused while it has accounts', !withAccounts.ok && withAccounts.error === 'has_accounts');
+	const notOwner = await ws.deleteWorkspace(spare, partner.id);
+	check('refused for a non-owner', !notOwner.ok && notOwner.error === 'forbidden');
+	await ws.switchWorkspace(me.id, spare);
+	const gone = await ws.deleteWorkspace(spare, me.id);
+	check('empty workspace deleted', gone.ok);
+	check(
+		'workspace row gone',
+		!(await db.query.workspaces.findFirst({ where: eq(workspaces.id, spare) }))
+	);
+	const landed = await db.query.authUser.findFirst({ where: eq(authUser.id, me.id) });
+	check(
+		'owner lands on another workspace',
+		gone.ok && landed?.workspaceId === gone.nextWorkspaceId && gone.nextWorkspaceId !== spare
+	);
 } finally {
 	// Restore the seeded state: partner back in home as member, both pointing home.
 	await db
@@ -213,6 +318,10 @@ try {
 		.update(authUser)
 		.set({ workspaceId: home })
 		.where(inArray(authUser.id, [me.id, partner.id]));
+	if (accountIds.length) {
+		await db.delete(transactions).where(inArray(transactions.bankAccountId, accountIds));
+		await db.delete(bankAccounts).where(inArray(bankAccounts.id, accountIds));
+	}
 	if (created.length) {
 		await db.delete(invites).where(inArray(invites.workspaceId, created));
 		await db.delete(categories).where(inArray(categories.workspaceId, created));
