@@ -138,6 +138,8 @@
 						</Button>
 						<p class="text-center text-sm text-text-secondary">
 							Already use Clair?
+							<!-- loginHref is resolve('/login') plus ?next= -->
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 							<a href={loginHref} class="font-medium text-primary-600 hover:underline">
 								Log in to join
 							</a>

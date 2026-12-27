@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { format } from 'date-fns';
 	import { Button } from '$lib/components/ui/button';
@@ -73,6 +74,7 @@
 	</form>
 	<p class="text-sm text-text-secondary">
 		Categories, cost groups and link rules belong to this workspace. Edit them in
-		<a href="/settings" class="font-medium text-primary-600 hover:underline">Settings</a>.
+		<a href={resolve('/settings')} class="font-medium text-primary-600 hover:underline">Settings</a
+		>.
 	</p>
 </section>
