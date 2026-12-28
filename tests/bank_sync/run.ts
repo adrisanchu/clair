@@ -7,6 +7,7 @@
  *  C. toNormalized for Bankinter and CaixaBank, on synthetic rows shaped like the documented
  *     schema (real responses replace them once recorded — see parsers/README "API sources").
  *  D. pickBalance follows the bank's preference (booked balances first).
+ *  E. Account titles from what Bankinter really sends (product, cash_account_type).
  *
  * Run: TSX_TSCONFIG_PATH=tests/_shims/tsconfig.tsx.json npx tsx tests/bank_sync/run.ts
  */
@@ -20,6 +21,9 @@ import {
 import { API_HINTS, DEFAULT_HINTS, pickBalance } from '../../src/lib/server/bank-sync/hints.js';
 import { normalizeAll, toNormalized } from '../../src/lib/server/bank-sync/normalize.js';
 import type { EbTransaction } from '../../src/lib/server/bank-sync/types.js';
+import { CARD_STATEMENT_PATTERN } from '../../src/lib/constants/bank-sync.js';
+import { mccLabel } from '../../src/lib/constants/mcc.js';
+import { bankAccountTitle, cashAccountTypeLabel, prettyProduct } from '../../src/lib/bank-sync.js';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
@@ -238,10 +242,86 @@ console.log('\nD. pickBalance');
 	const picked = pickBalance([bal('ITAV', '900'), bal('CLBD', '1000.25', '2026-12-26')], pref);
 	check(
 		'booked closing balance wins over available',
-		picked?.amount === 1000.25 && picked.asOf === '2026-12-26'
+		picked?.amount === 1000.25 && picked.asOf === '2026-12-26' && picked.currency === 'EUR'
 	);
 	check('falls back down the list', pickBalance([bal('ITAV', '5')], pref)?.amount === 5);
 	check('none usable → null', pickBalance([bal('XXXX', '1')], pref) === null);
+}
+
+// ── E. Account titles ───────────────────────────────────────────────────────
+console.log('\nE. account titles');
+{
+	// Bankinter, recorded 2026-12-28: product filled, details/usage null, name = the holder.
+	check('capitals become title case', prettyProduct('CUENTA NÓMINA') === 'Cuenta Nómina');
+	check(
+		"mixed case is the bank's spelling",
+		prettyProduct('Cuenta Inteligente Promoción') === 'Cuenta Inteligente Promoción'
+	);
+	check('empty product → null', prettyProduct('  ') === null && prettyProduct(null) === null);
+	check(
+		'title: product first',
+		bankAccountTitle({ product: 'CUENTA NÓMINA', cashAccountType: 'CACC' }) === 'Cuenta Nómina'
+	);
+	check(
+		'title: details, then type',
+		bankAccountTitle({ details: 'Ahorro' }) === 'Ahorro' &&
+			bankAccountTitle({ cashAccountType: 'SVGS' }) === 'Savings account'
+	);
+	check('title: nothing known → "Account"', bankAccountTitle({}) === 'Account');
+	check(
+		'type label',
+		cashAccountTypeLabel('CACC') === 'Current account' && cashAccountTypeLabel('ZZZZ') === null
+	);
+}
+
+// ── G. Redsys remittance marker ─────────────────────────────────────────────
+console.log('\nG. remittance marker');
+{
+	const h = API_HINTS.bankinter_es;
+	const debit = toNormalized(
+		tx({ remittance_information: ['/TXT/D|TRANS INM/ ADRIAN SANCHEZ', '/TXT/D|extra'] }),
+		0,
+		h
+	)!;
+	check(
+		'"/TXT/D|" stripped from the description and notes',
+		debit.description === 'TRANS INM/ ADRIAN SANCHEZ' && debit.notes === 'extra'
+	);
+	const credit = toNormalized(
+		tx({ credit_debit_indicator: 'CRDT', remittance_information: ['/TXT/H|AJUSTE DE SALDO'] }),
+		1,
+		h
+	)!;
+	check('"/TXT/H|" stripped on credits', credit.description === 'AJUSTE DE SALDO');
+	const plain = toNormalized(tx({ remittance_information: ['A /TXT/D| inside'] }), 2, h)!;
+	check('only a leading marker is touched', plain.description === 'A /TXT/D| inside');
+	check(
+		'still a transfer candidate without the prefix',
+		toNormalized(tx({ remittance_information: ['/TXT/D|TRANS INM/ X'] }), 3, h)!.isTransferCandidate
+	);
+}
+
+// ── F. Preview helpers ──────────────────────────────────────────────────────
+console.log('\nF. preview helpers');
+{
+	const card = (t: string) => CARD_STATEMENT_PATTERN.test(t);
+	check(
+		'card statement wording',
+		card('LIQUIDACION TARJETA CREDITO 5540') &&
+			card('RECIBO VISA CLASICA') &&
+			card('Cargo tarjeta de crédito')
+	);
+	check(
+		'ordinary card purchase is not a statement',
+		!card('COMPRA TARJ. 5540XXXXXXXX1234 MERCADONA') && !card('RECIBO /IBERDROLA')
+	);
+	check(
+		'MCC labels',
+		mccLabel('5411') === 'Supermarkets' &&
+			mccLabel('3005') === 'Airlines' &&
+			mccLabel('3650') === 'Hotels'
+	);
+	check('unknown MCC → null', mccLabel('1234') === null && mccLabel(null) === null);
 }
 
 console.log(failures === 0 ? '\n✓ all bank sync checks passed' : `\n✗ ${failures} failed`);
