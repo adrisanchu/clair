@@ -4,38 +4,98 @@
 	import { resolve } from '$app/paths';
 	import { invalidateAll, replaceState } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { Landmark, RefreshCw } from '@lucide/svelte';
+	import { format } from 'date-fns';
+	import { Check, Eye, History, Landmark, RefreshCw } from '@lucide/svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
+	import Amount from '$lib/components/Amount.svelte';
+	import BankSyncPreviewDialog from './BankSyncPreviewDialog.svelte';
 	import { formatFullDateTime, formatRelativeTime } from '$lib/datetime';
-	import { CONSENT_WARNING_DAYS, type BankConnectionStatus } from '$lib/constants/bank-sync';
+	import { bankAccountTitle, prettyProduct } from '$lib/bank-sync';
+	import {
+		CONSENT_WARNING_DAYS,
+		type BankAuthPurpose,
+		type BankConnectionStatus
+	} from '$lib/constants/bank-sync';
 
 	// Bank sync for one account: connect it to the bank (Enable Banking), sync on demand,
 	// reconnect when the consent ends, disconnect. Sync is manual: nothing runs in the background.
 
 	interface Props {
-		accountId: string;
-		institutionName: string;
+		account: {
+			id: string;
+			displayName: string;
+			institutionName: string;
+			ibanLast4: string | null;
+			currentBalance: number;
+			currency: string;
+		};
 		hasCredentials: boolean;
 		link: {
 			aspspName: string;
 			status: BankConnectionStatus;
 			validUntil: Date | string | null;
 			lastSyncedAt: Date | string | null;
+			syncedThrough: Date | string | null;
 			lastError: string | null;
 			connectedByMe: boolean;
+			product: string | null;
+			cashAccountType: string | null;
+			ibanLast4: string | null;
+			lastBalance: number | null;
+			lastBalanceDate: Date | string | null;
+			lastSyncSummary: {
+				mode?: 'incremental' | 'history';
+				oldest?: string | null;
+				imported: number;
+				updated: number;
+				flagged: number;
+				uploadId: string;
+			} | null;
+			historyFrom: Date | string | null;
+			/** The bank still shares history older than 90 days (about an hour after login). */
+			historyWindowOpen: boolean;
 		} | null;
 		canDisconnect: boolean;
+		/** The account's owner: may rename it and correct its IBAN digits. */
+		canEdit: boolean;
 	}
-	let { accountId, institutionName, hasCredentials, link, canDisconnect }: Props = $props();
+	let { account, hasCredentials, link, canDisconnect, canEdit }: Props = $props();
+	const accountId = $derived(account.id);
 
 	let aspsps = $state<{ name: string; country: string }[] | null>(null);
 	let aspspName = $state('');
 	let loadingBanks = $state(false);
-	let busy = $state<'connect' | 'sync' | 'disconnect' | null>(null);
+	let busy = $state<'connect' | 'sync' | 'history' | 'disconnect' | null>(null);
 	let error = $state<string | null>(null);
+	let previewOpen = $state(false);
+	let previewHistory = $state(false);
 
 	const needsReconnect = $derived(!!link && link.status !== 'active');
+	const day = (d: Date | string) => format(new Date(d), 'd MMM yyyy');
+
+	// The bank account behind this Clair account, as the bank names it.
+	const bankTitle = $derived(link ? bankAccountTitle(link) : null);
+	// Bank vs Clair balance: Clair anchors to the bank's balance on every sync, so a difference
+	// means something changed since (a file upload, a manual edit, a balance adjustment).
+	const balanceDiff = $derived(
+		link?.lastBalance != null ? account.currentBalance - link.lastBalance : null
+	);
+	// One-click fixes for the owner: the bank's IBAN digits, and a name better than the bank's.
+	const digitsDiffer = $derived(!!link?.ibanLast4 && account.ibanLast4 !== link.ibanLast4);
+	const suggestedName = $derived.by(() => {
+		const product = prettyProduct(link?.product);
+		if (!link || !product) return null;
+		const generic = [account.institutionName, link.aspspName].map((n) =>
+			n
+				.trim()
+				.toLowerCase()
+				.replace(/\s*\(.*\)$/, '')
+		);
+		return generic.includes(account.displayName.trim().toLowerCase())
+			? `${link.aspspName} ${product}`
+			: null;
+	});
 	const daysLeft = $derived(
 		link?.validUntil
 			? Math.floor((new Date(link.validUntil).getTime() - Date.now()) / 86_400_000)
@@ -43,12 +103,42 @@
 	);
 
 	onMount(() => {
-		if (page.url.searchParams.get('bankSync') === 'connected') {
+		if (page.url.searchParams.get('bankSync') !== 'connected') return;
+		const then = page.url.searchParams.get('then');
+		// Same page, without the ?bankSync=connected flag
+		replaceState(resolve(`/accounts/${accountId}`), page.state);
+		// Back from a login started to read older history: do it now, while the bank allows.
+		if (then === 'history') {
+			toast.success('Bank connected. Fetching the older history…');
+			sync('history');
+		} else if (then === 'preview_history') {
+			previewHistory = true;
+			previewOpen = true;
+		} else {
 			toast.success('Bank connected. Choose Sync now to read its transactions.');
-			// Same page, without the ?bankSync=connected flag
-			replaceState(resolve(`/accounts/${accountId}`), page.state);
 		}
 	});
+
+	/**
+	 * Log in at the bank again (same bank, no picker). With a purpose, the card runs the history
+	 * fetch or preview once the user is back.
+	 */
+	async function reconnect(purpose: BankAuthPurpose = 'connect') {
+		if (!link) return;
+		busy = 'connect';
+		error = null;
+		const res = await fetch(`/api/accounts/${accountId}/connect`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ aspspName: link.aspspName, aspspCountry: 'ES', purpose })
+		});
+		if (!res.ok) {
+			busy = null;
+			error = (await res.json().catch(() => null))?.message ?? 'Could not start the bank login';
+			return;
+		}
+		window.location.href = (await res.json()).url;
+	}
 
 	/** The bank list, with this account's bank preselected by name. */
 	async function loadBanks() {
@@ -61,7 +151,7 @@
 			return;
 		}
 		aspsps = (await res.json()).aspsps;
-		const wanted = (link?.aspspName ?? institutionName).toLowerCase().replace(/\s+/g, '');
+		const wanted = (link?.aspspName ?? account.institutionName).toLowerCase().replace(/\s+/g, '');
 		aspspName =
 			aspsps!.find((a) => a.name.toLowerCase().replace(/\s+/g, '') === wanted)?.name ??
 			aspsps!.find((a) => {
@@ -89,10 +179,14 @@
 		window.location.href = (await res.json()).url;
 	}
 
-	async function sync() {
-		busy = 'sync';
+	async function sync(mode: 'incremental' | 'history' = 'incremental') {
+		busy = mode === 'history' ? 'history' : 'sync';
 		error = null;
-		const res = await fetch(`/api/accounts/${accountId}/sync`, { method: 'POST' });
+		const res = await fetch(`/api/accounts/${accountId}/sync`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ mode })
+		});
 		busy = null;
 		const body = await res.json().catch(() => null);
 		if (!res.ok || !body?.ok) {
@@ -100,10 +194,17 @@
 			await invalidateAll();
 			return;
 		}
+		if (body.mode === 'history')
+			toast.success(
+				body.oldest
+					? `The bank's history goes back to ${day(body.oldest)}`
+					: 'The bank returned no older transactions'
+			);
 		const parts = [
 			`${body.imported} new`,
 			body.statusUpdates > 0 ? `${body.statusUpdates} updated` : null,
-			body.flagged > 0 ? `${body.flagged} to review` : null
+			body.flagged > 0 ? `${body.flagged} to review` : null,
+			body.resolvedReviews > 0 ? `${body.resolvedReviews} duplicates removed from review` : null
 		].filter(Boolean);
 		toast.success(`Synced: ${parts.join(' · ')}`, {
 			description:
@@ -120,6 +221,20 @@
 					: undefined
 		});
 		await invalidateAll(); // also re-runs the untagged count, so the AI offer appears
+	}
+
+	async function patchAccount(body: { displayName?: string; ibanLast4?: string }, done: string) {
+		const res = await fetch(`/api/accounts/${accountId}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+		if (!res.ok) {
+			toast.error((await res.json().catch(() => null))?.message ?? 'Could not update the account');
+			return;
+		}
+		toast.success(done);
+		await invalidateAll();
 	}
 
 	async function disconnect() {
@@ -139,10 +254,23 @@
 				Bank sync
 			</Card.Title>
 			{#if link && !needsReconnect}
-				<Button size="sm" class="gap-1.5 text-xs" onclick={sync} disabled={busy !== null}>
-					<RefreshCw size={13} class={busy === 'sync' ? 'animate-spin' : ''} />
-					{busy === 'sync' ? 'Syncing…' : 'Sync now'}
-				</Button>
+				<div class="flex gap-2">
+					<Button
+						size="sm"
+						variant="outline"
+						class="gap-1.5 text-xs"
+						onclick={() => (previewOpen = true)}
+						disabled={busy !== null}
+						title="See what a sync would import, without saving anything"
+					>
+						<Eye size={13} />
+						Preview
+					</Button>
+					<Button size="sm" class="gap-1.5 text-xs" onclick={() => sync()} disabled={busy !== null}>
+						<RefreshCw size={13} class={busy === 'sync' ? 'animate-spin' : ''} />
+						{busy === 'sync' ? 'Syncing…' : 'Sync now'}
+					</Button>
+				</div>
 			{/if}
 		</div>
 	</Card.Header>
@@ -163,11 +291,14 @@
 					<Landmark size={16} />
 				</span>
 				<div class="grid min-w-0 flex-1 gap-0.5">
-					<span class="font-medium text-text-primary">
-						{link.aspspName}
+					<span class="flex flex-wrap items-center gap-x-1.5 font-medium text-text-primary">
+						<span>{link.aspspName} · {bankTitle}</span>
+						{#if link.ibanLast4}
+							<span class="font-mono text-text-secondary">··{link.ibanLast4}</span>
+						{/if}
 						{#if needsReconnect}
 							<span
-								class="ml-1 rounded-full bg-warning-50 px-2 py-0.5 text-xs font-semibold text-warning-600"
+								class="rounded-full bg-warning-50 px-2 py-0.5 text-xs font-semibold text-warning-600"
 								>Needs reconnecting</span
 							>
 						{/if}
@@ -177,18 +308,163 @@
 							<span title={formatFullDateTime(link.lastSyncedAt)}
 								>Synced {formatRelativeTime(link.lastSyncedAt)}</span
 							>
+							{#if link.lastSyncSummary}
+								·
+								{#if link.lastSyncSummary.imported > 0}
+									<a
+										href="{resolve('/transactions')}?upload={link.lastSyncSummary
+											.uploadId}&outcome=inserted"
+										class="text-primary-600 hover:underline">{link.lastSyncSummary.imported} new</a
+									>
+								{:else}
+									nothing new
+								{/if}
+								{#if link.lastSyncSummary.updated > 0}
+									· {link.lastSyncSummary.updated} updated{/if}
+								{#if link.lastSyncSummary.flagged > 0}
+									· <span class="text-warning-600">{link.lastSyncSummary.flagged} to review</span
+									>{/if}
+							{/if}
 						{:else}
 							Not synced yet
-						{/if}
-						{#if daysLeft !== null && !needsReconnect}
-							·
-							<span class={daysLeft <= CONSENT_WARNING_DAYS ? 'font-medium text-warning-600' : ''}>
-								consent {daysLeft <= 0 ? 'ends today' : `ends in ${daysLeft} days`}
-							</span>
 						{/if}
 					</span>
 				</div>
 			</div>
+
+			<dl class="grid gap-3 rounded-lg bg-surface-sunken px-4 py-3 sm:grid-cols-3">
+				<div class="grid gap-0.5">
+					<dt class="text-xs text-text-tertiary">Bank balance</dt>
+					<dd class="grid gap-0.5">
+						{#if link.lastBalance !== null}
+							<Amount
+								value={link.lastBalance}
+								currency={account.currency}
+								size="sm"
+								colorize={false}
+								showSign={false}
+							/>
+							<span class="text-xs text-text-tertiary">
+								{#if link.lastBalanceDate}on {day(link.lastBalanceDate)} ·{/if}
+								{#if balanceDiff !== null && Math.abs(balanceDiff) < 0.005}
+									<span class="inline-flex items-center gap-0.5 text-success-600"
+										><Check size={12} /> matches Clair</span
+									>
+								{:else if balanceDiff !== null}
+									<span class="text-warning-600"
+										>Clair is <Amount
+											value={balanceDiff}
+											currency={account.currency}
+											size="xs"
+											colorize={false}
+										/> off</span
+									>
+								{/if}
+							</span>
+						{:else}
+							<span class="text-text-tertiary">After the first sync</span>
+						{/if}
+					</dd>
+				</div>
+				<div class="grid gap-0.5">
+					<dt class="text-xs text-text-tertiary">Bank transactions</dt>
+					<dd class="text-text-primary">
+						{#if link.syncedThrough}
+							{link.historyFrom ? day(link.historyFrom) : '…'} – {day(link.syncedThrough)}
+						{:else}
+							—
+						{/if}
+					</dd>
+				</div>
+				<div class="grid gap-0.5">
+					<dt class="text-xs text-text-tertiary">Consent</dt>
+					<dd class="text-text-primary">
+						{#if link.validUntil && !needsReconnect}
+							until {day(link.validUntil)}
+							<span
+								class="block text-xs {daysLeft !== null && daysLeft <= CONSENT_WARNING_DAYS
+									? 'font-medium text-warning-600'
+									: 'text-text-tertiary'}"
+							>
+								{daysLeft !== null && daysLeft <= 0 ? 'ends today' : `${daysLeft} days left`}
+							</span>
+						{:else if needsReconnect}
+							<span class="text-warning-600">ended</span>
+						{:else}
+							—
+						{/if}
+					</dd>
+				</div>
+			</dl>
+
+			{#if !needsReconnect && hasCredentials && link.connectedByMe}
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-text-secondary">
+					<span class="min-w-0 flex-1">
+						{#if link.historyWindowOpen}
+							You logged in at the bank less than an hour ago: it shares its full history now.
+						{:else}
+							Banks share history older than 90 days only for about an hour after you log in.
+						{/if}
+					</span>
+					<Button
+						size="sm"
+						variant="outline"
+						class="h-7 gap-1.5 text-xs"
+						disabled={busy !== null}
+						onclick={() => (link!.historyWindowOpen ? sync('history') : reconnect('history'))}
+					>
+						<History size={13} />
+						{busy === 'history'
+							? 'Fetching history…'
+							: link.historyWindowOpen
+								? 'Fetch older history'
+								: 'Log in to fetch older history'}
+					</Button>
+				</div>
+			{/if}
+
+			{#if canEdit && (digitsDiffer || suggestedName)}
+				<div class="flex flex-col gap-2">
+					{#if digitsDiffer}
+						<p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-text-secondary">
+							<span>
+								The bank says this account ends in
+								<span class="font-mono text-text-primary">··{link.ibanLast4}</span
+								>{#if account.ibanLast4}, Clair has <span class="font-mono"
+										>··{account.ibanLast4}</span
+									>{/if}.
+							</span>
+							<Button
+								size="sm"
+								variant="outline"
+								class="h-7 text-xs"
+								onclick={() =>
+									patchAccount(
+										{ ibanLast4: link!.ibanLast4! },
+										`IBAN digits set to ··${link!.ibanLast4}`
+									)}
+							>
+								Use ··{link.ibanLast4}
+							</Button>
+						</p>
+					{/if}
+					{#if suggestedName}
+						<p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-text-secondary">
+							<span>The bank calls it <span class="text-text-primary">{bankTitle}</span>.</span>
+							<Button
+								size="sm"
+								variant="outline"
+								class="h-7 text-xs"
+								onclick={() =>
+									patchAccount({ displayName: suggestedName! }, `Renamed to ${suggestedName}`)}
+							>
+								Rename to “{suggestedName}”
+							</Button>
+						</p>
+					{/if}
+				</div>
+			{/if}
+
 			{#if link.lastError && needsReconnect}
 				<p class="text-text-secondary">{link.lastError}</p>
 			{/if}
@@ -200,8 +476,8 @@
 					<Button
 						size="sm"
 						variant={link ? 'default' : 'outline'}
-						onclick={loadBanks}
-						disabled={loadingBanks}
+						onclick={() => (link ? reconnect() : loadBanks())}
+						disabled={loadingBanks || busy !== null}
 					>
 						{loadingBanks ? 'Loading banks…' : link ? 'Reconnect' : 'Connect bank'}
 					</Button>
@@ -254,3 +530,17 @@
 		{/if}
 	</Card.Content>
 </Card.Root>
+
+{#if link && !needsReconnect}
+	<BankSyncPreviewDialog
+		bind:open={previewOpen}
+		{accountId}
+		accountName={account.displayName}
+		currency={account.currency}
+		clairBalance={account.currentBalance}
+		historyWindowOpen={link.historyWindowOpen}
+		bind:history={previewHistory}
+		onSync={() => sync(previewHistory ? 'history' : 'incremental')}
+		onReconnect={() => reconnect('preview_history')}
+	/>
+{/if}

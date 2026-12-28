@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from '$lib/server/db/index.js';
 import {
 	bankAccountLinks,
@@ -12,17 +12,20 @@ import {
 	ASPSP_CACHE_TTL_MS,
 	BANK_AUTH_REQUEST_TTL_MIN,
 	BANK_SYNC_CALLBACK_PATH,
-	EB_DEFAULT_CONSENT_DAYS
+	EB_DEFAULT_CONSENT_DAYS,
+	type BankAuthPurpose
 } from '$lib/constants/bank-sync.js';
 import {
 	createSession,
 	deleteSession,
 	EbError,
 	getAspsps,
+	getBalances,
 	startAuth,
 	type EbCredentials
 } from './client.js';
 import { loadCredentials } from './credentials.js';
+import { hintsFor, pickBalance } from './hints.js';
 import type { EbAccount, EbAspsp } from './types.js';
 
 // ─── Connecting a bank ─────────────────────────────────────────────────────
@@ -71,6 +74,8 @@ export async function startConnection(opts: {
 	aspspName: string;
 	aspspCountry: string;
 	origin: string;
+	/** What to do once back from the bank (default: just link). */
+	purpose?: BankAuthPurpose;
 }): Promise<{ url: string }> {
 	const creds = await requireCredentials(opts.userId);
 
@@ -91,6 +96,7 @@ export async function startConnection(opts: {
 		bankAccountId: opts.account.id,
 		aspspName: aspsp.name,
 		aspspCountry: aspsp.country,
+		purpose: opts.purpose ?? 'connect',
 		expiresAt: new Date(Date.now() + BANK_AUTH_REQUEST_TTL_MIN * 60_000)
 	});
 
@@ -112,10 +118,42 @@ function maskAccount(a: EbAccount): BankSessionAccount {
 	return {
 		uid: a.uid ?? '',
 		identificationHash: a.identification_hash ?? null,
-		name: a.name ?? a.product ?? a.details ?? null,
+		name: a.name ?? null,
 		currency: a.currency ?? null,
-		ibanLast4: iban && iban.length >= 4 ? iban.slice(-4) : null
+		ibanLast4: iban && iban.length >= 4 ? iban.slice(-4) : null,
+		product: a.product ?? null,
+		details: a.details ?? null,
+		cashAccountType: a.cash_account_type ?? null,
+		usage: (a as { usage?: string | null }).usage ?? null
 	};
+}
+
+/**
+ * Each account's current balance, read while the user is at the callback (so it doesn't use the
+ * bank's unattended allowance). Best effort: a bank that refuses leaves the balance out.
+ */
+async function withBalances(
+	creds: EbCredentials,
+	accounts: BankSessionAccount[],
+	bankProfileId: string | null
+): Promise<BankSessionAccount[]> {
+	const { balancePreference } = hintsFor(bankProfileId);
+	return Promise.all(
+		accounts.map(async (a) => {
+			try {
+				const balances = await getBalances(creds, a.uid);
+				const picked = pickBalance(balances, balancePreference);
+				return picked
+					? {
+							...a,
+							balance: { amount: picked.amount, currency: picked.currency, date: picked.asOf }
+						}
+					: a;
+			} catch {
+				return a;
+			}
+		})
+	);
 }
 
 export interface CompletedConnection {
@@ -123,6 +161,8 @@ export interface CompletedConnection {
 	bankAccountId: string;
 	/** True when the Clair account is linked; false when the user must pick an account. */
 	linked: boolean;
+	/** What the user asked to do once back (fetch or preview older history). */
+	purpose: BankAuthPurpose;
 	accounts: BankSessionAccount[];
 }
 
@@ -150,11 +190,16 @@ export async function completeConnection(opts: {
 
 	const creds = await requireCredentials(opts.userId);
 	const session = await createSession(creds, opts.code);
-	const accounts = session.accounts.map(maskAccount).filter((a) => a.uid);
-	if (accounts.length === 0) {
+	const shared = session.accounts.map(maskAccount).filter((a) => a.uid);
+	if (shared.length === 0) {
 		await deleteSession(creds, session.session_id).catch(() => {});
 		throw new BankSyncError('The bank did not share any account. Try again and select an account.');
 	}
+	const target = await db.query.bankAccounts.findFirst({
+		where: eq(bankAccounts.id, request.bankAccountId),
+		columns: { bankProfileId: true }
+	});
+	const accounts = await withBalances(creds, shared, target?.bankProfileId ?? null);
 
 	const [connection] = await db
 		.insert(bankConnections)
@@ -187,7 +232,13 @@ export async function completeConnection(opts: {
 	}
 	await dropEmptyConnections(opts.userId, creds);
 
-	return { requestId: request.id, bankAccountId: request.bankAccountId, linked, accounts };
+	return {
+		requestId: request.id,
+		bankAccountId: request.bankAccountId,
+		linked,
+		accounts,
+		purpose: request.purpose
+	};
 }
 
 async function relinkByHash(
@@ -210,9 +261,26 @@ async function relinkByHash(
 		if (match && link.connectionId !== connectionId)
 			await db
 				.update(bankAccountLinks)
-				.set({ connectionId, accountUid: match.uid })
+				.set({ connectionId, accountUid: match.uid, ...describedBy(match) })
 				.where(eq(bankAccountLinks.id, link.id));
 	}
+}
+
+/** The link columns that describe the bank account (name, type, digits, balance). */
+function describedBy(account: BankSessionAccount) {
+	return {
+		product: account.product ?? null,
+		cashAccountType: account.cashAccountType ?? null,
+		ibanLast4: account.ibanLast4,
+		...(account.balance
+			? {
+					lastBalance: account.balance.amount.toFixed(4),
+					lastBalanceDate: account.balance.date
+						? new Date(`${account.balance.date}T00:00:00Z`)
+						: new Date()
+				}
+			: {})
+	};
 }
 
 async function upsertLink(
@@ -224,7 +292,8 @@ async function upsertLink(
 		bankAccountId,
 		connectionId,
 		accountUid: account.uid,
-		identificationHash: account.identificationHash
+		identificationHash: account.identificationHash,
+		...describedBy(account)
 	};
 	await db
 		.insert(bankAccountLinks)
@@ -232,7 +301,7 @@ async function upsertLink(
 		.onConflictDoUpdate({
 			target: bankAccountLinks.bankAccountId,
 			// A different bank account: start its sync window over.
-			set: { ...values, syncedThrough: null, lastSyncedAt: null }
+			set: { ...values, syncedThrough: null, lastSyncedAt: null, lastSyncSummary: null }
 		});
 	// Remember the account's IBAN digits for transfer matching when Clair has none yet.
 	if (account.ibanLast4)
@@ -266,10 +335,53 @@ export async function getPendingPick(userId: string, requestId: string) {
 	if (!request?.connectionId || !request.sessionAccounts) return null;
 	const account = await db.query.bankAccounts.findFirst({
 		where: eq(bankAccounts.id, request.bankAccountId),
-		columns: { id: true, displayName: true, ibanLast4: true }
+		columns: { id: true, displayName: true, ibanLast4: true, currentBalance: true }
 	});
 	if (!account) return null;
-	return { request, account, accounts: request.sessionAccounts };
+
+	// Bank accounts already feeding another Clair account (matched by their stable hash).
+	const hashes = request.sessionAccounts
+		.map((a) => a.identificationHash)
+		.filter((h): h is string => !!h);
+	const elsewhere =
+		hashes.length === 0
+			? []
+			: await db
+					.select({
+						hash: bankAccountLinks.identificationHash,
+						displayName: bankAccounts.displayName
+					})
+					.from(bankAccountLinks)
+					.innerJoin(bankAccounts, eq(bankAccounts.id, bankAccountLinks.bankAccountId))
+					.where(
+						and(
+							inArray(bankAccountLinks.identificationHash, hashes),
+							ne(bankAccountLinks.bankAccountId, account.id)
+						)
+					);
+	const linkedTo = new Map(elsewhere.map((e) => [e.hash, e.displayName]));
+	const accounts = request.sessionAccounts.map((a) => ({
+		...a,
+		linkedTo: (a.identificationHash && linkedTo.get(a.identificationHash)) || null
+	}));
+	return { request, account, accounts, suggestedUid: suggestPick(account, accounts) };
+}
+
+/**
+ * The bank account most likely to be this Clair account: same last 4 IBAN digits, else the same
+ * balance, else the only one not linked elsewhere. Null when nothing stands out.
+ */
+function suggestPick(
+	account: { ibanLast4: string | null; currentBalance: string },
+	accounts: (BankSessionAccount & { linkedTo: string | null })[]
+): string | null {
+	const free = accounts.filter((a) => !a.linkedTo);
+	const byDigits = free.filter((a) => account.ibanLast4 && a.ibanLast4 === account.ibanLast4);
+	if (byDigits.length === 1) return byDigits[0].uid;
+	const balance = Number(account.currentBalance);
+	const byBalance = free.filter((a) => a.balance && Math.abs(a.balance.amount - balance) < 0.005);
+	if (byBalance.length === 1) return byBalance[0].uid;
+	return free.length === 1 ? free[0].uid : null;
 }
 
 export async function linkAccount(opts: {
@@ -277,23 +389,26 @@ export async function linkAccount(opts: {
 	requestId: string;
 	uid: string;
 	confirmMismatch: boolean;
-}): Promise<{ bankAccountId: string }> {
+}): Promise<{ bankAccountId: string; purpose: BankAuthPurpose }> {
 	const pick = await getPendingPick(opts.userId, opts.requestId);
 	if (!pick) throw new BankSyncError('This bank connection is no longer pending', 404);
 	const chosen = pick.accounts.find((a) => a.uid === opts.uid);
 	if (!chosen) throw new BankSyncError('Unknown bank account');
-	if (
-		!opts.confirmMismatch &&
-		pick.account.ibanLast4 &&
-		chosen.ibanLast4 &&
-		pick.account.ibanLast4 !== chosen.ibanLast4
-	)
+	if (chosen.linkedTo)
+		throw new BankSyncError(`That account already feeds ${chosen.linkedTo}.`, 409);
+	// Only a real conflict: another shared account carries the Clair account's digits. Digits that
+	// match none of them are likely a placeholder; the account card offers to update them.
+	const digitsPointElsewhere =
+		!!pick.account.ibanLast4 &&
+		chosen.ibanLast4 !== pick.account.ibanLast4 &&
+		pick.accounts.some((a) => a.ibanLast4 === pick.account.ibanLast4);
+	if (!opts.confirmMismatch && digitsPointElsewhere)
 		throw new BankSyncError(
 			`That account ends in ${chosen.ibanLast4}, but ${pick.account.displayName} ends in ${pick.account.ibanLast4}.`,
 			409
 		);
 	await upsertLink(pick.account.id, pick.request.connectionId!, chosen);
-	return { bankAccountId: pick.account.id };
+	return { bankAccountId: pick.account.id, purpose: pick.request.purpose };
 }
 
 // ── Disconnect ─────────────────────────────────────────────────────────────

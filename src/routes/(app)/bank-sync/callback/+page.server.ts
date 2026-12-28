@@ -1,5 +1,10 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import type { BankAuthPurpose } from '$lib/constants/bank-sync.js';
+
+/** Back to the account; `then` tells its bank sync card what to run (older history). */
+const accountUrl = (id: string, purpose: BankAuthPurpose) =>
+	`/accounts/${id}?bankSync=connected${purpose === 'connect' ? '' : `&then=${purpose}`}`;
 import {
 	BankSyncError,
 	completeConnection,
@@ -34,8 +39,13 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		return {
 			pick: {
 				requestId,
-				account: pick.account,
-				accounts: pick.accounts
+				account: {
+					id: pick.account.id,
+					displayName: pick.account.displayName,
+					ibanLast4: pick.account.ibanLast4
+				},
+				accounts: pick.accounts,
+				suggestedUid: pick.suggestedUid
 			}
 		};
 	}
@@ -50,7 +60,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	} catch (e) {
 		return { failure: describeError(e) };
 	}
-	if (done.linked) redirect(303, `/accounts/${done.bankAccountId}?bankSync=connected`);
+	if (done.linked) redirect(303, accountUrl(done.bankAccountId, done.purpose));
 	redirect(303, `/bank-sync/callback?request=${done.requestId}`);
 };
 
@@ -62,8 +72,9 @@ export const actions: Actions = {
 		const uid = form.get('uid')?.toString() ?? '';
 		const confirmMismatch = form.get('confirmMismatch') === 'on';
 		let bankAccountId: string;
+		let purpose: BankAuthPurpose;
 		try {
-			({ bankAccountId } = await linkAccount({
+			({ bankAccountId, purpose } = await linkAccount({
 				userId: locals.user.id,
 				requestId,
 				uid,
@@ -76,6 +87,6 @@ export const actions: Actions = {
 				mismatch: e instanceof BankSyncError && e.status === 409
 			});
 		}
-		redirect(303, `/accounts/${bankAccountId}?bankSync=connected`);
+		redirect(303, accountUrl(bankAccountId, purpose));
 	}
 };

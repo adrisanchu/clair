@@ -14,8 +14,17 @@ export const EB_DEFAULT_CONSENT_DAYS = 180;
 /** A pending bank authorization (the `state` round trip) expires after this. */
 export const BANK_AUTH_REQUEST_TTL_MIN = 15;
 
-/** How far back the first sync of an account asks for. Most banks only give ~90 days. */
-export const FIRST_SYNC_LOOKBACK_DAYS = 90;
+/**
+ * Banks share history older than 90 days only for a short time after the user logs in (Enable
+ * Banking: "typically around one hour"), then only the last 90 days. A history fetch (or the
+ * first sync) inside this window asks for everything; after it, the user logs in again first.
+ * A few minutes under the hour, to stay on the safe side.
+ */
+export const HISTORY_WINDOW_MIN = 55;
+
+/** Why a bank login was started: a plain connect/reconnect, or to read older history after it. */
+export const BANK_AUTH_PURPOSES = ['connect', 'history', 'preview_history'] as const;
+export type BankAuthPurpose = (typeof BANK_AUTH_PURPOSES)[number];
 
 /** Each sync re-reads this many days before the last one, to catch late-booked rows. */
 export const SYNC_OVERLAP_DAYS = 5;
@@ -52,3 +61,27 @@ export type BankConnectionStatus = (typeof BANK_CONNECTION_STATUSES)[number];
 
 /** The path Enable Banking sends the user back to. Register `${ORIGIN}${it}` in the app. */
 export const BANK_SYNC_CALLBACK_PATH = '/bank-sync/callback';
+
+/** ISO 20022 cash account types (Enable Banking `cash_account_type`) → a short label. */
+export const CASH_ACCOUNT_TYPE_LABELS: Record<string, string> = {
+	CACC: 'Current account',
+	SVGS: 'Savings account',
+	CARD: 'Card account',
+	LOAN: 'Loan',
+	MOMA: 'Money market',
+	TRAN: 'Transactional account',
+	SLRY: 'Salary account',
+	CASH: 'Cash account',
+	OTHR: 'Account'
+};
+
+/** The preview reads this many days back (most banks give ~90 without extra authentication). */
+export const PREVIEW_LOOKBACK_DAYS = 90;
+
+/**
+ * Wording of a monthly card statement charged to the current account (the total of a credit
+ * card's purchases). Flagged in the preview: if the card's own purchases are also in Clair, the
+ * total would count them twice.
+ */
+export const CARD_STATEMENT_PATTERN =
+	/liquidaci[oó]n.{0,20}tarj|tarj\w*\.?\s*cr[eé]d|recibo.{0,20}(visa|mastercard|tarj)|cargo.{0,20}tarjeta|card statement|extracto.{0,20}tarj/i;

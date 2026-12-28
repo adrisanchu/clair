@@ -332,11 +332,11 @@
 	<!-- Bank sync (Enable Banking): supported banks only, for whoever can import into the account -->
 	{#if data.bankSync.available && (data.isOwner || data.account.visibility === 'full')}
 		<BankSyncCard
-			accountId={data.account.id}
-			institutionName={data.account.institutionName}
+			account={data.account}
 			hasCredentials={data.bankSync.hasCredentials}
 			link={data.bankSync.link}
 			canDisconnect={data.isOwner || !!data.bankSync.link?.connectedByMe}
+			canEdit={data.isOwner}
 		/>
 	{/if}
 

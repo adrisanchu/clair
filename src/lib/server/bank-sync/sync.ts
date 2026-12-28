@@ -1,14 +1,25 @@
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db/index.js';
-import { bankAccountLinks, bankAccounts, bankConnections } from '$lib/server/db/schema.js';
 import {
-	FIRST_SYNC_LOOKBACK_DAYS,
+	bankAccountLinks,
+	bankAccounts,
+	bankConnections,
+	type BankSyncSummary
+} from '$lib/server/db/schema.js';
+import {
+	HISTORY_WINDOW_MIN,
 	isBankSyncProfile,
 	SYNC_OVERLAP_DAYS,
 	type BankConnectionStatus
 } from '$lib/constants/bank-sync.js';
 import { ingestRows, type IngestResult } from '$lib/server/import/ingest.js';
-import { EbError, getAllTransactions, getBalances, getSession } from './client.js';
+import {
+	EbError,
+	getAccountDetails,
+	getAllTransactions,
+	getBalances,
+	getSession
+} from './client.js';
 import { loadCredentials } from './credentials.js';
 import { isBankSyncConfigured } from './crypto.js';
 import { BankSyncError, describeError } from './connections.js';
@@ -18,18 +29,31 @@ import { normalizeAll } from './normalize.js';
 // ─── Sync now ──────────────────────────────────────────────────────────────
 // Read the bank's rows since the last sync (minus a few days of overlap), anchor the balance and
 // hand everything to the same import core as a file upload. Manual only: no cron.
+//
+// History: the first sync, and a "Fetch older history" run, ask for everything the bank shares
+// (`strategy: 'longest'`, no date_from). Banks only share more than 90 days for about an hour
+// after the user logs in (HISTORY_WINDOW_MIN), so a history run outside it asks to log in again.
 
 const DAY_MS = 86_400_000;
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
+export type SyncMode = 'incremental' | 'history';
+
 export type SyncResult =
-	| ({ ok: true; fetched: number } & IngestResult)
-	| { ok: false; needsReconnect: boolean; message: string };
+	| ({ ok: true; fetched: number; mode: SyncMode; oldest: string | null } & IngestResult)
+	| { ok: false; needsReconnect: boolean; needsFreshLogin?: boolean; message: string };
+
+/** True while the bank still shares history older than 90 days after the last login. */
+export function withinHistoryWindow(authorizedAt: Date, now = Date.now()): boolean {
+	return now - authorizedAt.getTime() < HISTORY_WINDOW_MIN * 60_000;
+}
 
 export async function syncAccount(opts: {
 	bankAccountId: string;
 	userId: string;
 	accessibleIds: string[];
+	/** 'history' reads everything the bank shares; the default reads since the last sync. */
+	mode?: SyncMode;
 }): Promise<SyncResult> {
 	const link = await db.query.bankAccountLinks.findFirst({
 		where: eq(bankAccountLinks.bankAccountId, opts.bankAccountId),
@@ -60,14 +84,28 @@ export async function syncAccount(opts: {
 			);
 		}
 
-		const firstSync = !link.syncedThrough;
-		const from = firstSync
-			? new Date(Date.now() - FIRST_SYNC_LOOKBACK_DAYS * DAY_MS)
-			: new Date(link.syncedThrough!.getTime() - SYNC_OVERLAP_DAYS * DAY_MS);
-		const txs = await getAllTransactions(creds, link.accountUid, {
-			dateFrom: isoDay(from),
-			strategy: firstSync ? 'longest' : 'default'
-		});
+		// The first sync is a history run too: everything the bank gives, not just recent days.
+		const mode: SyncMode =
+			opts.mode === 'history' || !link.syncedThrough ? 'history' : 'incremental';
+		// The connection row is created right after the bank login, so its age is the window's.
+		if (opts.mode === 'history' && !withinHistoryWindow(connection.createdAt))
+			return {
+				ok: false,
+				needsReconnect: false,
+				needsFreshLogin: true,
+				message:
+					'Banks share older history only for about an hour after you log in. Log in at the bank again to fetch it.'
+			};
+		const txs = await getAllTransactions(
+			creds,
+			link.accountUid,
+			mode === 'history'
+				? { strategy: 'longest' }
+				: {
+						dateFrom: isoDay(new Date(link.syncedThrough!.getTime() - SYNC_OVERLAP_DAYS * DAY_MS)),
+						strategy: 'default'
+					}
+		);
 		const hints = hintsFor(account.bankProfileId);
 		const rows = normalizeAll(txs, hints);
 		const balance = pickBalance(await getBalances(creds, link.accountUid), hints.balancePreference);
@@ -79,30 +117,76 @@ export async function syncAccount(opts: {
 			userId: opts.userId,
 			accessibleIds: opts.accessibleIds,
 			source: 'bank_sync',
-			label: `Bank sync ${isoDay(new Date())}`,
+			label: `${mode === 'history' ? 'Bank history' : 'Bank sync'} ${isoDay(new Date())}`,
 			bankProfileId: account.bankProfileId ?? 'bank_sync',
 			balance
 		});
 
 		const posted = rows.filter((r) => r.status === 'posted').map((r) => r.accountingDate.getTime());
 		const latest = posted.length > 0 ? new Date(Math.max(...posted)) : null;
+		const oldest = posted.length > 0 ? new Date(Math.min(...posted)) : null;
+		const historyFrom =
+			oldest && (!link.historyFrom || oldest < link.historyFrom) ? oldest : link.historyFrom;
 		const syncedThrough =
 			latest && (!link.syncedThrough || latest > link.syncedThrough) ? latest : link.syncedThrough;
 		await db
 			.update(bankAccountLinks)
-			.set({ syncedThrough: syncedThrough ?? new Date(), lastSyncedAt: new Date() })
+			.set({
+				syncedThrough: syncedThrough ?? new Date(),
+				historyFrom,
+				lastSyncedAt: new Date(),
+				...(balance
+					? {
+							lastBalance: balance.amount.toFixed(4),
+							lastBalanceDate: balance.asOf ? new Date(`${balance.asOf}T00:00:00Z`) : new Date()
+						}
+					: {}),
+				lastSyncSummary: {
+					mode,
+					oldest: oldest ? isoDay(oldest) : null,
+					fetched: txs.length,
+					imported: result.imported,
+					updated: result.statusUpdates,
+					flagged: result.flagged,
+					duplicates: result.duplicates,
+					uploadId: result.uploadId
+				},
+				// Links made before the bank's description was kept: read it once (the user is here).
+				...(link.product === null ? await describeAccount(creds, link.accountUid) : {})
+			})
 			.where(eq(bankAccountLinks.id, link.id));
 		await db
 			.update(bankConnections)
 			.set({ status: 'active', lastError: null })
 			.where(eq(bankConnections.id, connection.id));
 
-		return { ok: true, fetched: txs.length, ...result };
+		return {
+			ok: true,
+			fetched: txs.length,
+			mode,
+			oldest: oldest ? isoDay(oldest) : null,
+			...result
+		};
 	} catch (e) {
 		if (e instanceof EbError && e.sessionGone)
 			return fail(connection.id, 'expired', true, describeError(e));
 		if (e instanceof EbError) return fail(connection.id, 'error', false, describeError(e));
 		throw e;
+	}
+}
+
+/** Product, type and IBAN digits from /details; nothing when the bank refuses. */
+async function describeAccount(creds: Parameters<typeof getAccountDetails>[0], uid: string) {
+	try {
+		const d = await getAccountDetails(creds, uid);
+		const iban = d.account_id?.iban?.replace(/\s/g, '') ?? '';
+		return {
+			product: d.product ?? d.details ?? '', // '' = asked, the bank has none: don't ask again
+			cashAccountType: d.cash_account_type ?? null,
+			...(iban.length >= 4 ? { ibanLast4: iban.slice(-4) } : {})
+		};
+	} catch {
+		return {};
 	}
 }
 
@@ -134,6 +218,20 @@ export interface BankSyncState {
 		syncedThrough: Date | null;
 		lastError: string | null;
 		connectedByMe: boolean;
+		/** The bank account as the bank describes it. */
+		product: string | null;
+		cashAccountType: string | null;
+		ibanLast4: string | null;
+		/** The balance the bank reported at the last connect or sync. */
+		lastBalance: number | null;
+		lastBalanceDate: Date | null;
+		lastSyncSummary: BankSyncSummary | null;
+		/** Oldest booking day the bank has returned. */
+		historyFrom: Date | null;
+		/** When the user last logged in at the bank (the history window starts here). */
+		authorizedAt: Date;
+		/** The bank still shares history older than 90 days (HISTORY_WINDOW_MIN after login). */
+		historyWindowOpen: boolean;
 	} | null;
 }
 
@@ -171,7 +269,16 @@ export async function getBankSyncState(
 					lastSyncedAt: link.lastSyncedAt,
 					syncedThrough: link.syncedThrough,
 					lastError: link.connection.lastError,
-					connectedByMe: link.connection.userId === userId
+					connectedByMe: link.connection.userId === userId,
+					product: link.product || null, // '' = the bank has none
+					cashAccountType: link.cashAccountType,
+					ibanLast4: link.ibanLast4,
+					lastBalance: link.lastBalance === null ? null : Number(link.lastBalance),
+					lastBalanceDate: link.lastBalanceDate,
+					lastSyncSummary: link.lastSyncSummary,
+					historyFrom: link.historyFrom,
+					authorizedAt: link.connection.createdAt,
+					historyWindowOpen: withinHistoryWindow(link.connection.createdAt)
 				}
 			: null
 	};

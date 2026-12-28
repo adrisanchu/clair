@@ -18,9 +18,18 @@ export interface ApiHints {
 	balancePreference: string[];
 }
 
-/** The remittance lines, trimmed, empties dropped. */
+/**
+ * Redsys banks (seen on Bankinter, 2026-12-28) prefix the remittance text with a marker:
+ * `/TXT/D|` on debits (debe), `/TXT/H|` on credits (haber). The export has no such prefix, and
+ * dedup compares descriptions to tell same-day, same-amount twins apart, so it is stripped.
+ */
+const REMITTANCE_MARKER = /^\/TXT\/[A-Z]{0,2}\|/;
+
+/** The remittance lines, trimmed, the bank's marker stripped, empties dropped. */
 export function remittanceLines(tx: EbTransaction): string[] {
-	return (tx.remittance_information ?? []).map((l) => l.trim()).filter(Boolean);
+	return (tx.remittance_information ?? [])
+		.map((l) => l.trim().replace(REMITTANCE_MARKER, '').trim())
+		.filter(Boolean);
 }
 
 /** The other party: who got paid on a debit, who paid on a credit. */
@@ -83,11 +92,12 @@ export function hintsFor(bankProfileId: string | null | undefined): ApiHints {
 export function pickBalance(
 	balances: EbBalance[],
 	preference: string[]
-): { amount: number; asOf: string | null } | null {
+): { amount: number; currency: string; asOf: string | null } | null {
 	for (const type of preference) {
 		const b = balances.find((x) => x.balance_type === type);
 		const amount = b ? Number(b.balance_amount.amount) : NaN;
-		if (b && Number.isFinite(amount)) return { amount, asOf: b.reference_date ?? null };
+		if (b && Number.isFinite(amount))
+			return { amount, currency: b.balance_amount.currency, asOf: b.reference_date ?? null };
 	}
 	return null;
 }

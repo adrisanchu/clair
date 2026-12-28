@@ -155,11 +155,15 @@ export function getBalances(creds: EbCredentials, uid: string): Promise<EbBalanc
 	).then((r) => r.balances ?? []);
 }
 
-/** Every page of an account's transactions from `dateFrom` (yyyy-MM-dd) on. */
+/**
+ * Every page of an account's transactions from `dateFrom` (yyyy-MM-dd) on. Without `dateFrom`
+ * and with `strategy: 'longest'`, the bank returns everything it shares (Enable Banking finds the
+ * earliest available point); `dateFrom` would be a hard lower border.
+ */
 export async function getAllTransactions(
 	creds: EbCredentials,
 	uid: string,
-	opts: { dateFrom: string; strategy?: 'default' | 'longest' }
+	opts: { dateFrom?: string; strategy?: 'default' | 'longest' }
 ): Promise<EbTransaction[]> {
 	const all: EbTransaction[] = [];
 	let continuationKey: string | null | undefined;

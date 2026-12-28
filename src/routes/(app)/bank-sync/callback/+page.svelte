@@ -1,14 +1,17 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { Landmark } from '@lucide/svelte';
 	import type { ActionData, PageData } from './$types';
 	import { Button } from '$lib/components/ui/button';
+	import Amount from '$lib/components/Amount.svelte';
+	import { bankAccountTitle, cashAccountTypeLabel, prettyProduct } from '$lib/bank-sync';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	let selected = $state<string | null>(null);
 	let busy = $state(false);
-	const chosen = $derived(selected ?? form?.uid ?? data.pick?.accounts[0]?.uid ?? null);
+	const chosen = $derived(selected ?? form?.uid ?? data.pick?.suggestedUid ?? null);
 </script>
 
 <svelte:head>
@@ -29,7 +32,7 @@
 	{#if data.failure}
 		<section class="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 sm:p-6">
 			<p role="alert" class="text-sm text-danger-600">{data.failure}</p>
-			<div><Button href="/accounts" variant="outline">Back to accounts</Button></div>
+			<div><Button href={resolve('/accounts')} variant="outline">Back to accounts</Button></div>
 		</section>
 	{:else if data.pick}
 		<form
@@ -46,34 +49,62 @@
 		>
 			<input type="hidden" name="requestId" value={data.pick.requestId} />
 			<p class="text-sm text-text-secondary">
-				The bank shared several accounts. Which one is
-				<span class="font-semibold text-text-primary">{data.pick.account.displayName}</span
-				>{#if data.pick.account.ibanLast4}
-					<span class="font-mono"> ··{data.pick.account.ibanLast4}</span>{/if}?
+				The bank shared {data.pick.accounts.length} accounts. Which one is
+				<span class="font-semibold text-text-primary">{data.pick.account.displayName}</span>?
 			</p>
 			<ul class="flex flex-col gap-2">
 				{#each data.pick.accounts as a (a.uid)}
+					{@const title = bankAccountTitle(a)}
+					{@const type = prettyProduct(a.product) ? cashAccountTypeLabel(a.cashAccountType) : null}
 					<li>
 						<label
-							class="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-4 py-3 has-checked:border-primary-500"
+							class="flex items-center gap-3 rounded-lg border border-border px-4 py-3 has-checked:border-primary-500
+							{a.linkedTo ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}"
 						>
 							<input
 								type="radio"
 								name="uid"
 								value={a.uid}
 								checked={chosen === a.uid}
+								disabled={!!a.linkedTo}
 								onchange={() => (selected = a.uid)}
 								class="accent-primary-500"
 							/>
-							<span class="grid min-w-0 flex-1">
-								<span class="truncate text-sm font-semibold text-text-primary"
-									>{a.name ?? 'Account'}</span
-								>
-								<span class="text-sm text-text-secondary">
-									{#if a.ibanLast4}<span class="font-mono">··{a.ibanLast4}</span>{/if}
-									{a.currency ?? ''}
+							<span class="grid min-w-0 flex-1 gap-0.5">
+								<span class="flex min-w-0 items-center gap-2">
+									<span class="truncate text-sm font-semibold text-text-primary">{title}</span>
+									{#if type}
+										<span
+											class="shrink-0 rounded-full bg-surface-sunken px-2 py-0.5 text-[11px] font-medium text-text-secondary"
+											>{type}</span
+										>
+									{/if}
+									{#if a.usage === 'ORGA'}
+										<span
+											class="shrink-0 rounded-full bg-surface-sunken px-2 py-0.5 text-[11px] font-medium text-text-secondary"
+											>Business</span
+										>
+									{/if}
 								</span>
+								<span class="text-sm text-text-secondary">
+									{#if a.ibanLast4}<span class="font-mono">··{a.ibanLast4}</span> ·{/if}
+									{a.currency ?? ''}
+									{#if a.name}<span class="text-text-tertiary"> · {a.name}</span>{/if}
+								</span>
+								{#if a.linkedTo}
+									<span class="text-xs text-text-tertiary">Already feeds {a.linkedTo}</span>
+								{/if}
 							</span>
+							{#if a.balance}
+								<Amount
+									value={a.balance.amount}
+									currency={a.balance.currency}
+									size="sm"
+									colorize={false}
+									showSign={false}
+									class="shrink-0"
+								/>
+							{/if}
 						</label>
 					</li>
 				{/each}
@@ -88,7 +119,8 @@
 				{/if}
 			{/if}
 			<div class="flex justify-end gap-2">
-				<Button href="/accounts/{data.pick.account.id}" variant="outline">Cancel</Button>
+				<Button href={resolve(`/accounts/${data.pick.account.id}`)} variant="outline">Cancel</Button
+				>
 				<Button type="submit" disabled={busy || !chosen}
 					>{busy ? 'Linking…' : 'Link account'}</Button
 				>

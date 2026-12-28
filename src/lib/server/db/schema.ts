@@ -20,6 +20,7 @@ import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
 import { LINK_TYPES } from '../../constants/links';
 import { WORKSPACE_ROLES } from '../../constants/workspaces';
 import {
+	BANK_AUTH_PURPOSES,
 	BANK_CONNECTION_STATUSES,
 	BANK_SYNC_ENVIRONMENTS,
 	UPLOAD_SOURCES
@@ -60,6 +61,7 @@ export const syncSourceEnum = pgEnum('sync_source', ['csv_upload', 'cron', 'manu
 export const uploadSourceEnum = pgEnum('upload_source', UPLOAD_SOURCES);
 export const bankSyncEnvironmentEnum = pgEnum('bank_sync_environment', BANK_SYNC_ENVIRONMENTS);
 export const bankConnectionStatusEnum = pgEnum('bank_connection_status', BANK_CONNECTION_STATUSES);
+export const bankAuthPurposeEnum = pgEnum('bank_auth_purpose', BANK_AUTH_PURPOSES);
 
 export const conversionConfidenceEnum = pgEnum('conversion_confidence', [
 	'auto',
@@ -175,9 +177,29 @@ export const bankAccounts = coreSchema.table('bank_accounts', {
 export interface BankSessionAccount {
 	uid: string;
 	identificationHash: string | null;
-	name: string | null;
+	name: string | null; // the account holder's name (Berlin Group), not the account's
 	currency: string | null;
 	ibanLast4: string | null; // never the full IBAN
+	product?: string | null; // the bank's product name, e.g. "CUENTA NÓMINA"
+	details?: string | null;
+	cashAccountType?: string | null; // ISO 20022: CACC, SVGS, CARD…
+	usage?: string | null; // PRIV | ORGA
+	// Read while the user is at the callback, so the picker can show it.
+	balance?: { amount: number; currency: string; date: string | null } | null;
+}
+
+/** What the last Sync now did, shown on the account's bank sync card. */
+export interface BankSyncSummary {
+	/** 'history' = everything the bank gives; 'incremental' = since the last sync. */
+	mode?: 'incremental' | 'history';
+	/** Oldest booking day in this sync (yyyy-MM-dd). */
+	oldest?: string | null;
+	fetched: number;
+	imported: number;
+	updated: number;
+	flagged: number;
+	duplicates: number;
+	uploadId: string;
 }
 
 export const bankSyncCredentials = coreSchema.table('bank_sync_credentials', {
@@ -228,6 +250,16 @@ export const bankAccountLinks = coreSchema.table('bank_account_links', {
 	accountUid: text('account_uid').notNull(),
 	// Stable across sessions: how a reconnect finds the same account again.
 	identificationHash: text('identification_hash'),
+	// The bank account as the bank describes it (from the session or /details).
+	product: text('product'),
+	cashAccountType: text('cash_account_type'),
+	ibanLast4: text('iban_last4'), // the bank account's, which the Clair account may lack
+	// The balance the bank reported at the last connect or sync, and its date.
+	lastBalance: numeric('last_balance', { precision: 15, scale: 4 }),
+	lastBalanceDate: timestamp('last_balance_date', { mode: 'date' }),
+	lastSyncSummary: jsonb('last_sync_summary').$type<BankSyncSummary>(),
+	// The oldest booking day the bank has ever returned: how far its history goes.
+	historyFrom: timestamp('history_from', { mode: 'date' }),
 	// Last booking day the bank has given us; the next sync starts a few days before it.
 	syncedThrough: timestamp('synced_through', { mode: 'date' }),
 	lastSyncedAt: timestamp('last_synced_at'),
@@ -251,6 +283,8 @@ export const bankAuthRequests = coreSchema.table('bank_auth_requests', {
 		.references(() => bankAccounts.id, { onDelete: 'cascade' }),
 	aspspName: text('aspsp_name').notNull(),
 	aspspCountry: text('aspsp_country').notNull(),
+	// What to do once back: just link, or fetch / preview the older history while the bank allows.
+	purpose: bankAuthPurposeEnum('purpose').default('connect').notNull(),
 	// Set once the bank sent the user back and the session exists: the callback page then
 	// asks which bank account feeds the Clair account (when the session has more than one).
 	connectionId: text('connection_id').references(() => bankConnections.id, {

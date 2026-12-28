@@ -4,7 +4,11 @@ import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db/index.js';
 import { bankAccountLinks, bankAccounts } from '$lib/server/db/schema.js';
 import { getAccessibleAccountIds } from '$lib/server/db/access.js';
-import { isBankSyncProfile } from '$lib/constants/bank-sync.js';
+import {
+	BANK_AUTH_PURPOSES,
+	isBankSyncProfile,
+	type BankAuthPurpose
+} from '$lib/constants/bank-sync.js';
 import { isBankSyncConfigured } from '$lib/server/bank-sync/crypto.js';
 import {
 	BankSyncError,
@@ -14,7 +18,8 @@ import {
 } from '$lib/server/bank-sync/connections.js';
 
 // ─── /api/accounts/[id]/connect ──────────────────────────────────────────────
-// POST { aspspName, aspspCountry } → { url }: the bank's login page (Enable Banking redirect).
+// POST { aspspName, aspspCountry, purpose? } → { url }: the bank's login page (Enable Banking
+// redirect). purpose 'history' / 'preview_history' runs that once the user is back.
 // DELETE → stop syncing this account (its transactions stay).
 
 async function loadAccount(id: string, userId: string) {
@@ -35,7 +40,7 @@ export const POST: RequestHandler = async ({ params, request, locals, url }) => 
 		throw error(400, 'Bank sync is not available for this bank yet');
 
 	const body = await request.json().catch(() => ({}));
-	const { aspspName, aspspCountry } = body as Record<string, unknown>;
+	const { aspspName, aspspCountry, purpose } = body as Record<string, unknown>;
 	if (typeof aspspName !== 'string' || typeof aspspCountry !== 'string')
 		throw error(400, 'aspspName and aspspCountry are required');
 
@@ -46,7 +51,10 @@ export const POST: RequestHandler = async ({ params, request, locals, url }) => 
 				account,
 				aspspName,
 				aspspCountry: aspspCountry.toUpperCase(),
-				origin: url.origin
+				origin: url.origin,
+				purpose: BANK_AUTH_PURPOSES.includes(purpose as BankAuthPurpose)
+					? (purpose as BankAuthPurpose)
+					: 'connect'
 			})
 		);
 	} catch (e) {
