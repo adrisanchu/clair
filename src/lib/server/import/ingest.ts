@@ -14,7 +14,8 @@ import {
 	applyStatusUpdate,
 	applyDescUpdate,
 	applyEnrichmentUpdate,
-	applyProviderRef
+	applyProviderRef,
+	removeSupersededReview
 } from '$lib/server/dedup.js';
 import { anchorBalance, refreshCurrentBalance } from '$lib/server/balance.js';
 import { detectAndLinkTransfers } from '$lib/server/transfer-detector.js';
@@ -59,6 +60,8 @@ export interface IngestResult {
 	statusUpdates: number;
 	enrichmentUpdates: number;
 	duplicates: number;
+	/** Review rows of an earlier sync removed because this run found their real twin. */
+	resolvedReviews: number;
 	unresolvedTransfers: Awaited<ReturnType<typeof detectAndLinkTransfers>>;
 	detectedConversions: Awaited<ReturnType<typeof detectFxPairs>>;
 	newCategories: Array<{ name: string; color: string }>;
@@ -95,6 +98,7 @@ export async function ingestRows(opts: IngestOptions): Promise<IngestResult> {
 	// Subset of the above where edited Category/Notes/City were applied — for telemetry.
 	let enrichmentUpdatesCount = 0;
 	let flaggedCount = 0;
+	let resolvedReviews = 0;
 
 	// Per-row outcomes for transparency: which existing rows were updated (and how)
 	// and which were exact duplicates. Inserted ids are collected after the batch insert.
@@ -117,8 +121,18 @@ export async function ingestRows(opts: IngestOptions): Promise<IngestResult> {
 	for (const [i, row] of rows.entries()) {
 		const dedup = classified[i];
 
+		// An earlier sync's review row turned out to duplicate this row's twin: remove it first
+		// (it holds the same ref), then the twin takes the ref.
+		// A review row the user touched stays, and keeps the ref: the twin then doesn't take it,
+		// so one bank row never has two holders.
+		let keepsRef = false;
+		if (dedup.supersedes) {
+			if (await removeSupersededReview(dedup.supersedes, row.notes ?? null)) resolvedReviews++;
+			else keepsRef = true;
+		}
 		// A synced row matched a stored one without its ref (imported from a file): store it.
-		if (dedup.attachRef && dedup.existingId) await applyProviderRef(dedup.existingId, row);
+		if (dedup.attachRef && dedup.existingId && !keepsRef)
+			await applyProviderRef(dedup.existingId, row);
 
 		if (dedup.action === 'insert') {
 			queueInsert(row, row.status);
@@ -220,6 +234,7 @@ export async function ingestRows(opts: IngestOptions): Promise<IngestResult> {
 		statusUpdates: statusUpdatesCount,
 		enrichmentUpdates: enrichmentUpdatesCount,
 		duplicates: duplicateCount,
+		resolvedReviews,
 		unresolvedTransfers,
 		detectedConversions,
 		newCategories,

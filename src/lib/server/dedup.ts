@@ -28,6 +28,8 @@ interface Candidate extends ExistingRow {
 	providerRef: string | null;
 	/** `yyyy-MM-dd` of the stored valueDate, or null. */
 	valueDayKey: string | null;
+	/** Where the stored row came from: only a synced row's wording may be refreshed by a sync. */
+	syncSource: 'csv_upload' | 'cron' | 'manual' | 'bank_sync';
 }
 
 /**
@@ -161,6 +163,7 @@ export async function classifyBatch(
 			description: transactions.description,
 			externalId: transactions.externalId,
 			providerRef: transactions.providerRef,
+			syncSource: transactions.syncSource,
 			valueDayKey: sql<string | null>`to_char(${transactions.valueDate}, 'YYYY-MM-DD')`,
 			instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 		})
@@ -186,6 +189,7 @@ export async function classifyBatch(
 		description: r.description,
 		externalId: r.externalId,
 		providerRef: r.providerRef,
+		syncSource: r.syncSource,
 		valueDayKey: r.valueDayKey,
 		instantKey: r.instantKey,
 		dayKey: r.instantKey.slice(0, 10)
@@ -209,6 +213,7 @@ export async function classifyBatch(
 				description: transactions.description,
 				externalId: transactions.externalId,
 				providerRef: transactions.providerRef,
+				syncSource: transactions.syncSource,
 				valueDayKey: sql<string | null>`to_char(${transactions.valueDate}, 'YYYY-MM-DD')`,
 				instantKey: sql<string>`to_char(${transactions.accountingDate}, 'YYYY-MM-DD"T"HH24:MI:SS')`
 			})
@@ -269,13 +274,26 @@ export async function classifyBatch(
 	});
 
 	// ── Phase 0c: providerRef
+	// An earlier sync's own *review* row (a possible duplicate it couldn't settle) is not an
+	// answer: the row goes through the other phases again, with the review row held aside, and
+	// replaces it when it finds its twin (see the end). Otherwise it stays that review row.
 	const seenProviderRefs = new Set<string>();
+	const heldReview = new Map<number, Candidate>();
 	rows.forEach((row, i) => {
 		if (results[i] || !row.providerRef) return;
 		const c = byProviderRef.get(row.providerRef);
-		if (c && free(c)) {
+		if (c && free(c) && c.status === 'review' && c.syncSource === 'bank_sync') {
+			claim(c); // held aside: no other row may match it
+			heldReview.set(i, c);
+		} else if (c && free(c)) {
 			claim(c);
-			results[i] = resolveExactMatch(c, row);
+			const r = resolveExactMatch(c, row);
+			// Same bank row, cleaner wording (e.g. the bank's "/TXT/D|" marker, stripped since):
+			// refresh the stored description. Only between two synced rows: a file row keeps its own.
+			results[i] =
+				r.action === 'skip' && c.syncSource === 'bank_sync' && c.description !== row.description
+					? { action: 'update_desc', existingId: c.id }
+					: r;
 		} else if (c || seenProviderRefs.has(row.providerRef)) {
 			results[i] = { action: 'skip' }; // the sync returned the same bank row twice
 		}
@@ -366,6 +384,17 @@ export async function classifyBatch(
 		}
 	});
 
+	// ── Held review rows: replaced when their row found a twin, kept otherwise.
+	for (const [i, review] of heldReview) {
+		const r = results[i];
+		if (r?.existingId) results[i] = { ...r, supersedes: review.id };
+		else
+			results[i] =
+				review.description !== rows[i].description
+					? { action: 'update_desc', existingId: review.id }
+					: { action: 'skip', existingId: review.id };
+	}
+
 	// Array.from, not .map: `results` is sparse and .map skips its holes.
 	return Array.from(results, (r) => r ?? { action: 'insert' });
 }
@@ -427,6 +456,39 @@ export async function applyProviderRef(
 			updatedAt: new Date()
 		})
 		.where(eq(transactions.id, existingId));
+}
+
+/**
+ * Remove an earlier sync's review row that a later sync matched to its real twin. Only when no
+ * one has touched it: no category / city / cost group set by hand, no notes other than the
+ * bank's, no transfer or
+ * conversion pair, no shares or links. Returns whether it was removed (a touched row stays in
+ * review for the user to decide).
+ */
+export async function removeSupersededReview(
+	reviewId: string,
+	/** The notes the bank sends for it now: notes equal to these are the bank's, not the user's. */
+	bankNotes: string | null
+): Promise<boolean> {
+	const deleted = await db
+		.delete(transactions)
+		.where(
+			and(
+				eq(transactions.id, reviewId),
+				eq(transactions.status, 'review'),
+				eq(transactions.syncSource, 'bank_sync'),
+				sql`${transactions.categoryOverride} IS NULL`,
+				sql`(${transactions.notes} IS NULL OR ${transactions.notes} = ${bankNotes})`,
+				sql`${transactions.city} IS NULL`,
+				sql`${transactions.costGroup} IS NULL`,
+				sql`${transactions.transferCounterpartId} IS NULL`,
+				sql`${transactions.conversionCounterpartId} IS NULL`,
+				sql`NOT EXISTS (SELECT 1 FROM core.transaction_shares s WHERE s.transaction_id = ${transactions.id})`,
+				sql`NOT EXISTS (SELECT 1 FROM core.transaction_links l WHERE l.from_tx_id = ${transactions.id} OR l.to_tx_id = ${transactions.id})`
+			)
+		)
+		.returning({ id: transactions.id });
+	return deleted.length > 0;
 }
 
 /**

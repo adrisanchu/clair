@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, isNotNull, desc, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, isNotNull, ne, desc, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db/index.js';
 import {
 	bankAccounts,
@@ -80,7 +80,12 @@ export async function autoTagUpload(
 			.select(candidateColumns)
 			.from(transactions)
 			.where(
-				and(eq(transactions.csvUploadId, csvUploadId), ...untaggedWhere({ freshOnly: false }))
+				and(
+					eq(transactions.csvUploadId, csvUploadId),
+					...untaggedWhere({ freshOnly: false }),
+					// A row flagged for review is a possible duplicate: tag it once the user keeps it.
+					ne(transactions.status, 'review')
+				)
 			);
 
 		console.info(`[AI] autoTagUpload: upload=${csvUploadId} uncategorised=${rows.length}`);
@@ -138,7 +143,9 @@ export async function autoTagChunk(opts: {
  * Untagged counts for the given accounts: `total` (every candidate) and `fresh`
  * (never answered by the AI — what the passive CTA offers).
  */
-export async function countUntagged(accountIds: string[]): Promise<{ total: number; fresh: number }> {
+export async function countUntagged(
+	accountIds: string[]
+): Promise<{ total: number; fresh: number }> {
 	if (accountIds.length === 0) return { total: 0, fresh: 0 };
 
 	const [row] = await db
@@ -166,7 +173,12 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 	// Load workspace categories with their effective kind (it tells the model how each one
 	// counts — e.g. a fund purchase belongs in an investment category, not an expense).
 	const workspaceCategories = await db
-		.select({ id: categories.id, name: categories.name, parentId: categories.parentId, kind: categories.kind })
+		.select({
+			id: categories.id,
+			name: categories.name,
+			parentId: categories.parentId,
+			kind: categories.kind
+		})
 		.from(categories)
 		.where(eq(categories.workspaceId, workspaceId));
 
@@ -191,7 +203,9 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 		console.info(`[AI] tagBatch: sending batch of ${batch.length} transactions`);
 		const outcome = await tagBatch(batch.map(toTagItem), categoryOptions, fewShot);
 		if (!outcome.ok) {
-			console.warn(`[AI] tagBatch: aborted (${outcome.reason}) — ${rows.length - i} rows left untouched`);
+			console.warn(
+				`[AI] tagBatch: aborted (${outcome.reason}) — ${rows.length - i} rows left untouched`
+			);
 			return { tagged, skipped, aborted: outcome.reason };
 		}
 		console.info(`[AI] tagBatch: received ${outcome.results.length} results`);
@@ -209,9 +223,7 @@ async function tagRows(rows: CandidateRow[], workspaceId: string): Promise<TagRo
 				// dividend has no other leg in Clair. Flagging either as a transfer would drop it
 				// from every report.
 				const isTransfer =
-					result.isTransfer &&
-					!row.hasSecurity &&
-					!PERSON_TO_PERSON_PATTERN.test(row.description);
+					result.isTransfer && !row.hasSecurity && !PERSON_TO_PERSON_PATTERN.test(row.description);
 
 				const updated = await tx
 					.update(transactions)
@@ -263,21 +275,13 @@ async function buildFewShotExamples(workspaceId: string): Promise<string> {
 		})
 		.from(transactions)
 		.innerJoin(bankAccounts, eq(transactions.bankAccountId, bankAccounts.id))
-		.where(
-			and(
-				eq(bankAccounts.workspaceId, workspaceId),
-				isNotNull(transactions.categoryOverride)
-			)
-		)
+		.where(and(eq(bankAccounts.workspaceId, workspaceId), isNotNull(transactions.categoryOverride)))
 		.orderBy(desc(transactions.accountingDate))
 		.limit(20);
 
 	if (corrections.length === 0) return '';
 
 	return corrections
-		.map(
-			(c) =>
-				`"${c.description}" (${c.amount}) → ${c.categoryOverride}`
-		)
+		.map((c) => `"${c.description}" (${c.amount}) → ${c.categoryOverride}`)
 		.join('\n');
 }

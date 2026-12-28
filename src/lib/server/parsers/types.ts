@@ -155,6 +155,9 @@ export interface DedupResult {
 	// A synced row matched a stored row that has no providerRef yet (typically one imported from a
 	// file): store the ref, and fill in counterparty / value date it lacks. Never user fields.
 	attachRef?: boolean;
+	// An earlier sync's review row (same ref) that this row turned out to duplicate: the import
+	// removes it, unless the user has touched it. See classifyBatch phase 0c.
+	supersedes?: string;
 }
 
 export interface UploadSummary {
