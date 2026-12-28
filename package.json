@@ -6,6 +6,8 @@
 	"scripts": {
 		"dev": "vite dev",
 		"dev:test": "vite dev --mode test --port 5174 --strictPort",
+		"dev:https": "DEV_HTTPS=1 ORIGIN=https://localhost:5173 BETTER_AUTH_URL=https://localhost:5173 vite dev --port 5173 --strictPort",
+		"dev:test:https": "DEV_HTTPS=1 ORIGIN=https://localhost:5174 BETTER_AUTH_URL=https://localhost:5174 vite dev --mode test --port 5174 --strictPort",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
@@ -46,6 +48,7 @@
 		"@types/d3-shape": "^3.1.8",
 		"@types/d3-time": "^3.0.4",
 		"@types/node": "^22",
+		"@vitejs/plugin-basic-ssl": "^2.3.0",
 		"better-auth": "~1.4.21",
 		"bits-ui": "^2.24.3",
 		"clsx": "^2.1.1",
