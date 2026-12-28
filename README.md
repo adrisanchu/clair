@@ -192,12 +192,23 @@ Each person, once:
    Control Panel → Applications.
 2. Create a **Production** application. Let the browser generate the key: it downloads a `.pem`
    named after the App ID.
-3. Add the redirect URL shown in Clair under **Your account → Bank sync**
-   (`<ORIGIN>/bank-sync/callback`, for example `https://clair.vercel.app/bank-sync/callback`).
+3. Add the redirect URLs, one per line. Enable Banking only accepts `https://` (an `http://` URL
+   fails with "uses unsupported scheme"), `localhost` included:
+   ```
+   https://clair.vercel.app/bank-sync/callback
+   https://localhost:5173/bank-sync/callback
+   https://localhost:5174/bank-sync/callback
+   ```
+   Clair shows the exact URL for the address you're on under **Your account → Bank sync**.
 4. Choose **Activate by linking accounts** and link the accounts to sync. This free "restricted"
    mode only reaches accounts you link yourself, for personal use.
 5. In Clair, paste the App ID and the `.pem` under **Your account → Bank sync**. Clair tests them
    against Enable Banking before saving.
+
+Locally, run the dev server over https so the bank can send you back: `npm run dev:https`
+(preview, `https://localhost:5173`) or `npm run dev:test:https` (test, `https://localhost:5174`).
+They use a self-signed certificate: accept the browser warning once. They also set `ORIGIN` and
+`BETTER_AUTH_URL` to the https address, so log in again there (cookies are per scheme).
 
 Then open a Bankinter or CaixaBank account in Clair → **Connect bank**, log in at the bank, and
 use **Sync now** whenever you want new transactions. The consent lasts up to 180 days; Clair

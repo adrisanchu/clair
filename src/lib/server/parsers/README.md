@@ -218,8 +218,28 @@ The API never words a row like the export, so a synced row must still find its f
 - On any match with a file row, the import stores the `providerRef` and fills in the counterparty
   and value date the file lacked (`applyProviderRef`), never user fields.
 
+### Account objects (verified on Bankinter, 2026-12-28)
+
+`name` is the **account holder's** name, not the account's. Bankinter fills `product`
+("CUENTA NÓMINA", "Cuenta Inteligente Promoción"), `cash_account_type` (`CACC`), `currency`,
+`account_id.iban` and `account_servicer.bic_fi`; `details`, `usage` and the servicer's name are
+null. Clair titles an account by `product`, then `details`, then its type
+(`bankAccountTitle()` in `$lib/bank-sync.ts`), and reads each account's balance at the callback
+so the picker can show it.
+
+### History depth
+
+Enable Banking: "Most ASPSPs provide access to at least one year of transactions", but many limit
+it to the last 90 days once about an hour has passed since the bank login. Clair asks for everything
+(`strategy=longest`, no `date_from`) on the first sync and on "Fetch older history", within that
+hour. Bankinter's real depth is recorded per account in `bank_account_links.history_from` after a
+history run.
+
 ### `bankinter_es` (API hypotheses)
 
+- **Verified 2026-12-28:** every remittance line starts with `/TXT/D|` (debit) or `/TXT/H|`
+  (credit), a Redsys marker the export doesn't have. `remittanceLines()` strips it: with it, two
+  same-day, same-amount transfers couldn't be told apart from their file rows and went to review.
 - Description = the first remittance line (expected to match the export's `Descripción`, e.g.
   `TRANSF NOMIN /…`); further lines go to notes. Check that payslips still match
   `INCOME_DESCRIPTION_PATTERN` once real rows are seen.

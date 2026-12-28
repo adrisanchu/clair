@@ -176,7 +176,11 @@ npm run test:db:reset          # recreate clair_db_test, migrate, seed test@test
 npm run test:db:reset -- --ai  # same, but AI-tag on import (key from .env.test.local)
 npm run dev:test               # http://localhost:5174
 npm run test:all               # rebuild test DB + run every harness → one pass/fail (--no-reset, --filter=<text>)
+npm run dev:test:https         # https://localhost:5174 (self-signed): needed for bank sync, which only redirects to https
 ```
+
+`npm run dev:https` is the same for preview (https://localhost:5173). Both set `DEV_HTTPS=1`
+(the basic-ssl plugin in `vite.config.ts`) and override `ORIGIN` + `BETTER_AUTH_URL` from the shell.
 
 `scripts/test-env/reset.sh` only ever reads `.env.test(.local)` and refuses any `DATABASE_URL`
 that isn't `localhost:5433`. Fixtures go through the real HTTP upload pipeline
@@ -472,6 +476,32 @@ Read-only PSD2 account information through Enable Banking, as a second source ne
   ±2-day window, description ignored (phase 4); on a match the ref and counterparty are attached.
 - **Manual sync only** (`POST /api/accounts/[id]/sync`): no cron. The connection signs with the
   credentials of whoever connected it, so a joint-account member can press Sync now.
+- **Account description**: `name` in Enable Banking is the holder, not the account. The picker and the
+  account card title a bank account by `product` (`bankAccountTitle()`), show its balance, and
+  `bank_account_links` keeps product, type, IBAN digits, last bank balance and the last sync's summary.
+- **Synced rows are the bank's data, never edits**: `computeEnrichmentDelta` returns nothing for a row with a
+  `providerRef`, so a sync never overwrites notes/category a user wrote (the round trip is for files).
+  Phase 0c refreshes a description only between two synced rows (`syncSource = 'bank_sync'`).
+- **Review rows get a second chance**: when a sync meets its own earlier *review* row by `providerRef`,
+  phase 0c holds it aside and re-runs the row through the other phases; if it finds its file twin, the
+  twin takes the ref and the review row is deleted (`removeSupersededReview`: only if untouched —
+  no category/city/cost group, notes only the bank's, no pair, shares or links). Otherwise it stays.
+- **AI after dedup**: `autoTagUpload` only sees rows the run inserted, minus `status = 'review'` (possible
+  duplicates are tagged once the user keeps them).
+- **History**: banks share more than 90 days only for about an hour after the bank login
+  (`HISTORY_WINDOW_MIN`, measured from `bank_connections.created_at`). The first sync and "Fetch older
+  history" call `strategy=longest` with **no** `date_from` (it would be a hard floor); later syncs read
+  since `synced_through` minus `SYNC_OVERLAP_DAYS`. Outside the window a history run returns
+  `needsFreshLogin` (preview: 412) and the card logs in again with `purpose` = `history` /
+  `preview_history`, which the callback passes back as `?then=` to run it. `history_from` keeps how far
+  back the bank went.
+- **Preview** (`POST /api/accounts/[id]/sync/preview`, `server/bank-sync/preview.ts`): the last 90 days run
+  through the same conversion and `classifyBatch` as a sync, writing nothing, so the user checks rows,
+  vendors, merchant types (`$lib/constants/mcc.ts`; the API has no bank categories) and card statements
+  (`CARD_STATEMENT_PATTERN`) before the first sync.
+- **Redirect URLs must be https** (Enable Banking rejects `http://`, localhost included): locally use
+  `npm run dev:https` / `dev:test:https`. Registered: `https://localhost:5173|5174/bank-sync/callback`
+  and the Vercel one.
 - **Redsys banks** (most of Spain) allow one active authorization per bank login: connecting the same
   login again ends the earlier session. A reconnect maps accounts back by `identification_hash`.
 - The mapping and its open questions are in `src/lib/server/parsers/README.md` ("API sources").
