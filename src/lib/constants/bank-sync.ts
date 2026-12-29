@@ -42,7 +42,7 @@ export const ASPSP_CACHE_TTL_MS = 60 * 60 * 1000;
 export const CROSS_SOURCE_DAY_TOLERANCE = 2;
 
 /** Bank profiles whose accounts can be connected. Each needs an entry in bank-sync/hints.ts. */
-export const BANK_SYNC_PROFILES = ['bankinter_es', 'caixabank_es'] as const;
+export const BANK_SYNC_PROFILES = ['bankinter_es', 'caixabank_es', 'revolut_eu'] as const;
 export type BankSyncProfile = (typeof BANK_SYNC_PROFILES)[number];
 
 export function isBankSyncProfile(id: string | null | undefined): id is BankSyncProfile {

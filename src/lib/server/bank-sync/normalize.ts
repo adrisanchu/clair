@@ -33,6 +33,19 @@ function ibanLast4(iban: string | null | undefined): string | null {
 }
 
 /**
+ * Why an API transaction is not imported, or null when it is. Shown in the preview.
+ * - A 0 € row is a card check: a merchant (Uber, a new subscription) authorises zero to confirm
+ *   the card works. No money moves, and the banks' exports leave it out (Revolut's does).
+ */
+export function skipReason(tx: EbTransaction): string | null {
+	if (tx.status === 'CNCL' || tx.status === 'RJCT') return 'Cancelled or rejected';
+	if (tx.status === 'OTHR') return 'Unknown status';
+	if (Math.abs(Number(tx.transaction_amount?.amount)) === 0) return '0 € card check';
+	if (!tx.booking_date && !tx.transaction_date && !tx.value_date) return 'No date';
+	return null;
+}
+
+/**
  * Convert one API transaction. Returns null for a row that must not be imported (cancelled,
  * rejected, no usable date or amount).
  */
@@ -45,9 +58,12 @@ export function toNormalized(
 	if (!status) return null;
 
 	const accountingDate =
-		dateOnly(tx.booking_date) ?? dateOnly(tx.transaction_date) ?? dateOnly(tx.value_date);
+		hints.dateField === 'transaction'
+			? (dateOnly(tx.transaction_date) ?? dateOnly(tx.booking_date) ?? dateOnly(tx.value_date))
+			: (dateOnly(tx.booking_date) ?? dateOnly(tx.transaction_date) ?? dateOnly(tx.value_date));
 	const magnitude = Math.abs(Number(tx.transaction_amount?.amount));
 	if (!accountingDate || !Number.isFinite(magnitude)) return null;
+	if (magnitude === 0) return null; // a 0 € card check (see skipReason)
 
 	const amount = tx.credit_debit_indicator === 'DBIT' ? -magnitude : magnitude;
 	const currency = tx.transaction_amount.currency;
@@ -69,6 +85,7 @@ export function toNormalized(
 	const balanceAfter = tx.balance_after_transaction
 		? Number(tx.balance_after_transaction.amount)
 		: NaN;
+	const description = hints.description(tx);
 	const notes = [hints.notes(tx), tx.note?.trim() || null].filter(Boolean).join(' · ') || null;
 
 	const row: NormalizedTransaction = {
@@ -79,12 +96,12 @@ export function toNormalized(
 		currency,
 		amountOriginal: hasOriginal ? Math.sign(amount) * instructedAmount : amount,
 		currencyOriginal: hasOriginal ? instructed!.currency : currency,
-		description: hints.description(tx),
+		description,
 		runningBalance: status === 'posted' && Number.isFinite(balanceAfter) ? balanceAfter : null,
 		status,
 		rawType: code || null,
 		isTransferCandidate: !!code && hints.transferCodes.test(code),
-		isFxCandidate: false,
+		isFxCandidate: !!hints.fxDescriptionPattern?.test(description),
 		category: null,
 		costGroup: null,
 		city: null,

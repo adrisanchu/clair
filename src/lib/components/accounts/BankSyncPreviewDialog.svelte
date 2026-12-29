@@ -28,6 +28,7 @@
 		outcome: Outcome;
 		match: { id: string; description: string; date: string } | null;
 		replacesReview: boolean;
+		skipReason: string | null;
 	}
 	interface Preview {
 		mode: 'recent' | 'history';
@@ -343,6 +344,9 @@
 											<span class="mt-1 block text-xs text-success-600"
 												>Removes its duplicate from review</span
 											>
+										{/if}
+										{#if r.skipReason}
+											<span class="mt-1 block text-xs text-text-tertiary">{r.skipReason}</span>
 										{/if}
 									</td>
 								</tr>

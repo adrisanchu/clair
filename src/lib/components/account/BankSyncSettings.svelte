@@ -123,7 +123,7 @@
 			</div>
 		</div>
 		<p class="text-sm text-text-secondary">
-			Connect an account from its page: open a Bankinter or CaixaBank account and choose
+			Connect an account from its page: open a Bankinter, CaixaBank or Revolut account and choose
 			<span class="font-medium text-text-primary">Connect bank</span>.
 		</p>
 	{/if}

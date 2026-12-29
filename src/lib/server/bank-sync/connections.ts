@@ -335,7 +335,7 @@ export async function getPendingPick(userId: string, requestId: string) {
 	if (!request?.connectionId || !request.sessionAccounts) return null;
 	const account = await db.query.bankAccounts.findFirst({
 		where: eq(bankAccounts.id, request.bankAccountId),
-		columns: { id: true, displayName: true, ibanLast4: true, currentBalance: true }
+		columns: { id: true, displayName: true, ibanLast4: true, currentBalance: true, currency: true }
 	});
 	if (!account) return null;
 
@@ -368,14 +368,20 @@ export async function getPendingPick(userId: string, requestId: string) {
 }
 
 /**
- * The bank account most likely to be this Clair account: same last 4 IBAN digits, else the same
- * balance, else the only one not linked elsewhere. Null when nothing stands out.
+ * The bank account most likely to be this Clair account, among those not linked elsewhere and in
+ * its currency (when any is): same last 4 IBAN digits, else the same balance, else the only one
+ * left. Null when nothing stands out.
  */
-function suggestPick(
-	account: { ibanLast4: string | null; currentBalance: string },
+export function suggestPick(
+	account: { ibanLast4: string | null; currentBalance: string; currency: string },
 	accounts: (BankSessionAccount & { linkedTo: string | null })[]
 ): string | null {
-	const free = accounts.filter((a) => !a.linkedTo);
+	// Revolut shares one IBAN across its currency pockets: the currency narrows them down first.
+	// When the bank has the account's currency, only those pockets count (even if all are linked).
+	const inCurrency = accounts.some((a) => a.currency === account.currency)
+		? accounts.filter((a) => a.currency === account.currency)
+		: accounts;
+	const free = inCurrency.filter((a) => !a.linkedTo);
 	const byDigits = free.filter((a) => account.ibanLast4 && a.ibanLast4 === account.ibanLast4);
 	if (byDigits.length === 1) return byDigits[0].uid;
 	const balance = Number(account.currentBalance);

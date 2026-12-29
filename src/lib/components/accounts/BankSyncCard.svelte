@@ -33,6 +33,7 @@
 		hasCredentials: boolean;
 		link: {
 			aspspName: string;
+			aspspCountry: string;
 			status: BankConnectionStatus;
 			validUntil: Date | string | null;
 			lastSyncedAt: Date | string | null;
@@ -130,7 +131,7 @@
 		const res = await fetch(`/api/accounts/${accountId}/connect`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ aspspName: link.aspspName, aspspCountry: 'ES', purpose })
+			body: JSON.stringify({ aspspName: link.aspspName, aspspCountry: link.aspspCountry, purpose })
 		});
 		if (!res.ok) {
 			busy = null;
@@ -499,9 +500,9 @@
 					</Button>
 				</div>
 				<p class="text-xs text-text-tertiary">
-					You'll log in at your bank and approve read-only access. CaixaBank opens its app;
-					Bankinter asks for your web login. Connecting the same bank login again ends any earlier
-					connection to it.
+					You'll log in at your bank and approve read-only access. CaixaBank and Revolut open their
+					app; Bankinter asks for your web login. Connecting the same bank login again ends any
+					earlier connection to it.
 				</p>
 			{/if}
 		{:else if !hasCredentials && link && needsReconnect}

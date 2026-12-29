@@ -1,5 +1,6 @@
 import type { BankSyncProfile } from '$lib/constants/bank-sync.js';
 import { caixabankContext } from '$lib/server/parsers/profiles/caixabank_es.js';
+import { revolut_eu } from '$lib/server/parsers/profiles/revolut_eu.js';
 import type { EbBalance, EbTransaction } from './types.js';
 
 // ─── Per-bank hints for synced rows ────────────────────────────────────────
@@ -16,6 +17,14 @@ export interface ApiHints {
 	transferCodes: RegExp;
 	/** Balance types to anchor the ledger with, best first. Booked ones: Clair counts posted rows. */
 	balancePreference: string[];
+	/**
+	 * Which API date is the row's date. Default 'booking'. 'transaction' for banks whose export
+	 * dates a row when it started (Revolut's "Fecha de inicio"), so a synced row lands on the same
+	 * day as its file twin.
+	 */
+	dateField?: 'booking' | 'transaction';
+	/** A description that marks a currency exchange leg, when the API carries no type. */
+	fxDescriptionPattern?: RegExp;
 }
 
 /**
@@ -61,6 +70,18 @@ export const DEFAULT_HINTS: ApiHints = {
 };
 
 export const API_HINTS: Record<BankSyncProfile, ApiHints> = {
+	// Revolut (unverified until real responses are recorded): one account per currency pocket,
+	// all under the same IBAN. The export dates a row by its start ("Fecha de inicio") and flags
+	// exchanges by its type column, which the API lacks: the export profile's description pattern
+	// ("Conversión a…", "Exchanged to…") flags them instead.
+	revolut_eu: {
+		description: (tx) => remittanceLines(tx).join(' ') || fallbackDescription(tx),
+		notes: () => null,
+		transferCodes: ISO_CREDIT_TRANSFER,
+		balancePreference: BOOKED_FIRST,
+		dateField: 'transaction',
+		fxDescriptionPattern: revolut_eu.fxCandidateDescriptionPattern
+	},
 	// Bankinter: the export's `Descripción` ("TRANSF NOMIN /…", "RECIBO /…") is expected as the
 	// first remittance line; any further lines are context.
 	bankinter_es: {

@@ -9,7 +9,7 @@ import { getAllTransactions, getBalances, getSession } from './client.js';
 import { loadCredentials } from './credentials.js';
 import { BankSyncError } from './connections.js';
 import { hintsFor, pickBalance, remittanceLines } from './hints.js';
-import { toNormalized } from './normalize.js';
+import { skipReason, toNormalized } from './normalize.js';
 import { withinHistoryWindow } from './sync.js';
 import type { EbTransaction } from './types.js';
 
@@ -43,6 +43,8 @@ export interface PreviewRow {
 	match: { id: string; description: string; date: string } | null;
 	/** An earlier sync's review row for it would be removed (it matched its real twin). */
 	replacesReview: boolean;
+	/** Why it would not be imported (outcome 'not_imported'). */
+	skipReason: string | null;
 }
 
 export interface BankSyncPreview {
@@ -170,7 +172,8 @@ export async function previewAccount(
 			cardStatement: CARD_STATEMENT_PATTERN.test([description, ...lines].join(' ')),
 			outcome: o?.outcome ?? 'not_imported',
 			match: o?.match ?? null,
-			replacesReview: o?.replacesReview ?? false
+			replacesReview: o?.replacesReview ?? false,
+			skipReason: row ? null : (skipReason(tx) ?? 'Not importable')
 		};
 	});
 	previewRows.sort((a, b) => (b.bookingDate ?? '').localeCompare(a.bookingDate ?? ''));
