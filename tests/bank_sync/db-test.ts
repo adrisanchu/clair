@@ -21,6 +21,8 @@
  *  I. Review rows an older sync left (the marker made twins ambiguous): the next fetch matches
  *     each row to its file twin and removes the review row; a touched or still-ambiguous review
  *     row stays.
+ *  J. Account card badges: synced / needs attention / available / none.
+ *  K. Revolut pockets share one IBAN: the picker's suggestion goes by currency first.
  *
  * Run: npx tsx tests/bank_sync/db-test.ts   (driven by `npm run test:all`)
  */
@@ -32,7 +34,7 @@ process.env.ANTHROPIC_API_KEY = '';
 
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { NormalizedTransaction } from '../../src/lib/server/parsers/types.js';
 import type { EbTransaction } from '../../src/lib/server/bank-sync/types.js';
 
@@ -41,7 +43,8 @@ const { normalizeAll } = await import('../../src/lib/server/bank-sync/normalize.
 const { API_HINTS } = await import('../../src/lib/server/bank-sync/hints.js');
 const { preCategorize } = await import('../../src/lib/server/parsers/pre-categorize.js');
 const { previewAccount } = await import('../../src/lib/server/bank-sync/preview.js');
-const { syncAccount } = await import('../../src/lib/server/bank-sync/sync.js');
+const { syncAccount, getBankSyncBadges } = await import('../../src/lib/server/bank-sync/sync.js');
+const { suggestPick } = await import('../../src/lib/server/bank-sync/connections.js');
 const { encryptSecret } = await import('../../src/lib/server/bank-sync/crypto.js');
 const { generateKeyPairSync } = await import('node:crypto');
 
@@ -834,6 +837,122 @@ try {
 		} finally {
 			await db.delete(bankAccounts).where(eq(bankAccounts.id, acc.id));
 		}
+	}
+	// ── J. account card badges ─────────────────────────────────────────────────
+	console.log('\nJ. account card badges');
+	{
+		const mk = (
+			displayName: string,
+			bankProfileId: string | null,
+			accountType: 'bank' | 'cash' = 'bank'
+		) =>
+			db
+				.insert(bankAccounts)
+				.values({
+					ownerUserId: user.id,
+					workspaceId: user.workspaceId!,
+					displayName,
+					institutionName: 'X',
+					bankProfileId,
+					accountType,
+					currency: 'EUR'
+				})
+				.returning()
+				.then((r) => r[0]);
+		const [linked, expiring, plain, other] = [
+			await mk('__B1__', 'bankinter_es'),
+			await mk('__B2__', 'caixabank_es'),
+			await mk('__B3__', 'bankinter_es'),
+			await mk('__B4__', 'myinvestor_es')
+		];
+		const [c1] = await db
+			.insert(bankConnections)
+			.values({
+				userId: user.id,
+				workspaceId: user.workspaceId!,
+				aspspName: 'Bankinter',
+				aspspCountry: 'ES',
+				sessionId: 's1',
+				validUntil: new Date(Date.now() + 100 * 86_400_000)
+			})
+			.returning();
+		const [c2] = await db
+			.insert(bankConnections)
+			.values({
+				userId: user.id,
+				workspaceId: user.workspaceId!,
+				aspspName: 'CaixaBank',
+				aspspCountry: 'ES',
+				sessionId: 's2',
+				validUntil: new Date(Date.now() + 5 * 86_400_000)
+			})
+			.returning();
+		await db.insert(bankAccountLinks).values([
+			{
+				bankAccountId: linked.id,
+				connectionId: c1.id,
+				accountUid: 'u1',
+				product: 'CUENTA NÓMINA',
+				lastSyncedAt: new Date()
+			},
+			{ bankAccountId: expiring.id, connectionId: c2.id, accountUid: 'u2' }
+		]);
+		try {
+			const badges = await getBankSyncBadges([linked, expiring, plain, other]);
+			const b1 = badges.get(linked.id);
+			check(
+				'linked → synced, with the product',
+				b1?.state === 'synced' && b1.product === 'CUENTA NÓMINA'
+			);
+			const b2 = badges.get(expiring.id);
+			check(
+				'consent ending within 14 days → attention',
+				b2?.state === 'attention' && !b2.needsReconnect && b2.daysLeft === 4
+			);
+			check(
+				'supported bank, not connected → available',
+				badges.get(plain.id)?.state === 'available'
+			);
+			check('unsupported bank → none', badges.get(other.id)?.state === 'none');
+		} finally {
+			for (const a of [linked, expiring, plain, other])
+				await db.delete(bankAccounts).where(eq(bankAccounts.id, a.id));
+			await db.delete(bankConnections).where(inArray(bankConnections.id, [c1.id, c2.id]));
+		}
+	}
+	// ── K. Revolut pockets ──────────────────────────────────────────────────────
+	console.log('\nK. Revolut pockets');
+	{
+		const pocket = (uid: string, currency: string, amount: number) => ({
+			uid,
+			identificationHash: `h-${uid}`,
+			name: 'ADRIAN',
+			currency,
+			ibanLast4: '9999',
+			balance: { amount, currency, date: null },
+			linkedTo: null as string | null
+		});
+		const pockets = [
+			pocket('eur', 'EUR', 146.69),
+			pocket('sek', 'SEK', 0),
+			pocket('vnd', 'VND', 0)
+		];
+		check(
+			'EUR account → the EUR pocket',
+			suggestPick({ ibanLast4: '9999', currentBalance: '146.69', currency: 'EUR' }, pockets) ===
+				'eur'
+		);
+		check(
+			'SEK account → the SEK pocket (same IBAN, same balance as VND)',
+			suggestPick({ ibanLast4: '9999', currentBalance: '0', currency: 'SEK' }, pockets) === 'sek'
+		);
+		check(
+			'pocket already linked elsewhere is never suggested',
+			suggestPick({ ibanLast4: '9999', currentBalance: '0', currency: 'SEK' }, [
+				{ ...pockets[1], linkedTo: 'Revolut (SEK)' },
+				pockets[2]
+			]) === null
+		);
 	}
 } finally {
 	await db.delete(bankAccounts).where(eq(bankAccounts.id, account.id));

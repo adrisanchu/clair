@@ -19,7 +19,11 @@ import {
 	normalizePrivateKeyPem
 } from '../../src/lib/server/bank-sync/crypto.js';
 import { API_HINTS, DEFAULT_HINTS, pickBalance } from '../../src/lib/server/bank-sync/hints.js';
-import { normalizeAll, toNormalized } from '../../src/lib/server/bank-sync/normalize.js';
+import {
+	normalizeAll,
+	skipReason,
+	toNormalized
+} from '../../src/lib/server/bank-sync/normalize.js';
 import type { EbTransaction } from '../../src/lib/server/bank-sync/types.js';
 import { CARD_STATEMENT_PATTERN } from '../../src/lib/constants/bank-sync.js';
 import { mccLabel } from '../../src/lib/constants/mcc.js';
@@ -299,6 +303,50 @@ console.log('\nG. remittance marker');
 		'still a transfer candidate without the prefix',
 		toNormalized(tx({ remittance_information: ['/TXT/D|TRANS INM/ X'] }), 3, h)!.isTransferCandidate
 	);
+}
+
+// ── H. Revolut ──────────────────────────────────────────────────────────────
+console.log('\nH. Revolut');
+{
+	const h = API_HINTS.revolut_eu;
+	const card = toNormalized(
+		tx({
+			transaction_date: '2026-12-05',
+			booking_date: '2026-12-07',
+			remittance_information: ['Mercadona']
+		}),
+		0,
+		h
+	)!;
+	check(
+		"dated by when it started (the export's Fecha de inicio)",
+		card.accountingDate.toISOString().startsWith('2026-12-05')
+	);
+	const fx = toNormalized(tx({ remittance_information: ['Exchanged to SEK'] }), 1, h)!;
+	check('exchange leg flagged from its description', fx.isFxCandidate && !card.isFxCandidate);
+	check(
+		'other banks keep the booking date',
+		toNormalized(
+			tx({ transaction_date: '2026-12-05', booking_date: '2026-12-07' }),
+			2,
+			API_HINTS.bankinter_es
+		)!
+			.accountingDate.toISOString()
+			.startsWith('2026-12-07')
+	);
+}
+
+// ── I. Zero-amount rows ─────────────────────────────────────────────────────
+console.log('\nI. zero-amount rows');
+{
+	const zero = tx({
+		transaction_amount: { currency: 'EUR', amount: '0.00' },
+		remittance_information: ['Uber B.V.*Amsterdam']
+	});
+	check('a 0 € card check is not imported', toNormalized(zero, 0, API_HINTS.revolut_eu) === null);
+	check('…and the preview says why', skipReason(zero) === '0 € card check');
+	check('a real row has no skip reason', skipReason(tx({})) === null);
+	check('cancelled rows say so', skipReason(tx({ status: 'CNCL' })) === 'Cancelled or rejected');
 }
 
 // ── F. Preview helpers ──────────────────────────────────────────────────────
