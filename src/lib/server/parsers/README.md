@@ -196,7 +196,7 @@ then the rows go through the same `preCategorize` and the same import core
 | `description` | per bank (hints), from `remittance_information` | **Never the export's wording**, see dedup below |
 | `notes` | remaining remittance lines (hints) + the user's `note` | |
 | `runningBalance` | `balance_after_transaction` (posted rows only) | Often absent: the ledger is anchored with `GET /balances` instead (booked types first: CLBD, ITBD…) |
-| `status` | `BOOK` → posted · `PDNG`/`HOLD`/`SCHD` → pending · `CNCL`/`RJCT` dropped | The Bankinter and CaixaBank exports only have posted rows |
+| `status` | `BOOK` → posted · `PDNG`/`HOLD`/`SCHD` → pending · `CNCL`/`RJCT` dropped; 0 € rows dropped (card checks, which exports leave out; the preview lists them with `skipReason`) | The Bankinter and CaixaBank exports only have posted rows |
 | `rawType` | `bank_transaction_code` code-sub_code-description | ISO credit-transfer codes (`ICDT`/`RCDT`) flag transfer candidates; income wording still wins |
 | `counterpartyName` | `creditor.name` on a debit, `debtor.name` on a credit | New for most banks |
 | `counterpartyIbanLast4` | the other side's `*_account.iban`, last 4 digits only | New for most banks: the strongest transfer evidence |
@@ -244,6 +244,20 @@ history run.
   `TRANSF NOMIN /…`); further lines go to notes. Check that payslips still match
   `INCOME_DESCRIPTION_PATTERN` once real rows are seen.
 - Login: no app switch, even with Bankinter Móvil installed.
+
+### `revolut_eu` (API hypotheses)
+
+- Enable Banking lists Revolut under ES (and LT), personal accounts, 180-day consent (checked
+  2026-12-28). Each currency pocket is its own bank account, **all with the same IBAN**: the
+  picker suggests by currency first (`suggestPick`), and the stable `identification_hash` includes
+  the currency, so a reconnect maps every pocket back.
+- Date = `transaction_date` first (`dateField: 'transaction'`): the export dates a row by
+  "Fecha de inicio", when it started, not when it was booked.
+- Exchanges: the API has no type column, so the export profile's
+  `fxCandidateDescriptionPattern` ("Conversión a…", "Exchanged to…") sets `isFxCandidate`.
+- Unknown until recorded: whether `transaction_amount` is net of the fee (the export folds the
+  `Comisión` into the amount), how the merchant appears (remittance or `creditor.name`), and how
+  card payments and top-ups word their remittance. Use the Preview before the first sync.
 
 ### `caixabank_es` (API hypotheses)
 

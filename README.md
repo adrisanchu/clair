@@ -210,7 +210,7 @@ Locally, run the dev server over https so the bank can send you back: `npm run d
 They use a self-signed certificate: accept the browser warning once. They also set `ORIGIN` and
 `BETTER_AUTH_URL` to the https address, so log in again there (cookies are per scheme).
 
-Then open a Bankinter or CaixaBank account in Clair → **Connect bank**, log in at the bank, and
+Then open a Bankinter, CaixaBank or Revolut account in Clair → **Connect bank**, log in at the bank, and
 use **Sync now** whenever you want new transactions. The consent lasts up to 180 days; Clair
 warns before it ends. Other banks follow as their sync is verified.
 

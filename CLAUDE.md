@@ -321,7 +321,7 @@ row 15, negative debits). `bbva_es` is not yet built.
 | —     | Transfers page + cost groups                               | Transfers **complete**; cost groups **complete** as one label per transaction (`cost_groups` table, `transactions.cost_group`); netting reimbursements **complete** as transaction links |
 | —     | Joint accounts + Me / Household lens; recurring income streams (#91) | **Complete** — `bank_account_members`, `transaction_shares`, `recurring_streams` |
 | —     | Workspaces: several per user, switcher, admin page, invites | **Complete** — `workspace_members`, `/workspace`, `/account` |
-| —     | Bank sync via Enable Banking (bring your own app)          | **Built, unverified** — Bankinter + CaixaBank; hints await real API responses |
+| —     | Bank sync via Enable Banking (bring your own app)          | **Built** — Bankinter (verified on real data), CaixaBank and Revolut (unverified) |
 
 ## Design Decisions
 
