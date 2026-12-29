@@ -50,4 +50,19 @@ export interface Account {
 	netInvested?: number;
 	txCount: number;
 	lastUploadedAt: Date | string | null;
+	/** Bank sync (Enable Banking) state for the card's status line; absent = not loaded. */
+	bankSync?: BankSyncBadge;
 }
+
+/** Mirrors `BankSyncBadge` in server/bank-sync/sync.ts (dates arrive as Date or ISO string). */
+export type BankSyncBadge =
+	| {
+			state: 'synced' | 'attention';
+			aspspName: string;
+			product: string | null;
+			lastSyncedAt: Date | string | null;
+			daysLeft: number | null;
+			needsReconnect: boolean;
+	  }
+	| { state: 'available' }
+	| { state: 'none' };

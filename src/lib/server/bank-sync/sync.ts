@@ -7,6 +7,7 @@ import {
 	type BankSyncSummary
 } from '$lib/server/db/schema.js';
 import {
+	CONSENT_WARNING_DAYS,
 	HISTORY_WINDOW_MIN,
 	isBankSyncProfile,
 	SYNC_OVERLAP_DAYS,
@@ -212,6 +213,7 @@ export interface BankSyncState {
 	hasCredentials: boolean;
 	link: {
 		aspspName: string;
+		aspspCountry: string;
 		status: BankConnectionStatus;
 		validUntil: Date | null;
 		lastSyncedAt: Date | null;
@@ -263,6 +265,7 @@ export async function getBankSyncState(
 		link: link
 			? {
 					aspspName: link.connection.aspspName,
+					aspspCountry: link.connection.aspspCountry,
 					status:
 						expired && link.connection.status === 'active' ? 'expired' : link.connection.status,
 					validUntil,
@@ -282,4 +285,62 @@ export async function getBankSyncState(
 				}
 			: null
 	};
+}
+
+// ── What each account card shows ───────────────────────────────────────────
+
+/** A compact bank sync state for the accounts list (one query for every card). */
+export type BankSyncBadge =
+	| {
+			state: 'synced' | 'attention';
+			aspspName: string;
+			product: string | null;
+			lastSyncedAt: Date | null;
+			/** Whole days until the consent ends (negative = ended); null when unknown. */
+			daysLeft: number | null;
+			needsReconnect: boolean;
+	  }
+	| { state: 'available' }
+	| { state: 'none' };
+
+export async function getBankSyncBadges(
+	accounts: Pick<typeof bankAccounts.$inferSelect, 'id' | 'bankProfileId' | 'accountType'>[]
+): Promise<Map<string, BankSyncBadge>> {
+	const out = new Map<string, BankSyncBadge>();
+	const ids = accounts.map((a) => a.id);
+	const links =
+		ids.length === 0
+			? []
+			: await db.query.bankAccountLinks.findMany({
+					where: (l, { inArray }) => inArray(l.bankAccountId, ids),
+					with: { connection: true }
+				});
+	const byAccount = new Map(links.map((l) => [l.bankAccountId, l]));
+	const configured = isBankSyncConfigured();
+
+	for (const a of accounts) {
+		const link = byAccount.get(a.id);
+		if (link) {
+			const validUntil = link.connection.validUntil;
+			const daysLeft = validUntil ? Math.floor((validUntil.getTime() - Date.now()) / DAY_MS) : null;
+			const needsReconnect =
+				link.connection.status !== 'active' || (daysLeft !== null && daysLeft < 0);
+			out.set(a.id, {
+				state:
+					needsReconnect || (daysLeft !== null && daysLeft <= CONSENT_WARNING_DAYS)
+						? 'attention'
+						: 'synced',
+				aspspName: link.connection.aspspName,
+				product: link.product || null,
+				lastSyncedAt: link.lastSyncedAt,
+				daysLeft,
+				needsReconnect
+			});
+		} else if (configured && a.accountType === 'bank' && isBankSyncProfile(a.bankProfileId)) {
+			out.set(a.id, { state: 'available' });
+		} else {
+			out.set(a.id, { state: 'none' });
+		}
+	}
+	return out;
 }

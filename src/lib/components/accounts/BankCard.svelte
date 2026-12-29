@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { formatRelativeTime } from '$lib/datetime';
 	import { DropdownMenu } from 'bits-ui';
-	import { Upload, EllipsisVertical, Pencil, Trash2, Wallet } from '@lucide/svelte';
+	import { Upload, EllipsisVertical, Pencil, Trash2, Wallet, FileUp } from '@lucide/svelte';
 	import AccountBalance from '$lib/components/accounts/AccountBalance.svelte';
 	import BankLogo from '$lib/components/BankLogo.svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { Account } from '$lib/types';
+	import { prettyProduct } from '$lib/bank-sync';
 
 	interface Props {
 		account: Account;
@@ -49,6 +50,19 @@
 	function formatLastUpload(date: Date | string | null): string {
 		return formatRelativeTime(date);
 	}
+
+	// Bank sync status line (replaces the old "coming soon" strip).
+	const sync = $derived(account.bankSync ?? { state: 'none' as const });
+
+	/** "just now", "12 min ago", "8 h ago", "3 d ago": short enough for the strip. */
+	function shortAgo(value: Date | string): string {
+		const mins = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60_000));
+		if (mins < 1) return 'just now';
+		if (mins < 60) return `${mins} min ago`;
+		const hours = Math.round(mins / 60);
+		if (hours < 24) return `${hours} h ago`;
+		return `${Math.round(hours / 24)} d ago`;
+	}
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -77,7 +91,10 @@
 							<Wallet size={18} />
 						</div>
 					{:else}
-						<BankLogo name={account.displayName} bankProfileId={account.bankProfileId ?? undefined} />
+						<BankLogo
+							name={account.displayName}
+							bankProfileId={account.bankProfileId ?? undefined}
+						/>
 					{/if}
 					<div class="min-w-0">
 						{#if isRenaming}
@@ -185,16 +202,50 @@
 			</Button>
 		</div>
 
-		<!-- Info strip -->
+		<!-- Status line: how this account gets its data -->
 		<div
-			class="flex items-center gap-1.5 rounded-b-xl border-t border-border bg-surface-sunken px-4 py-2 text-xs text-text-tertiary"
+			class="flex min-h-9 items-center gap-2 rounded-b-xl border-t border-border bg-surface-sunken px-4 py-2 text-xs text-text-tertiary"
 		>
 			{#if isCash}
-				<span>✎</span>
+				<Pencil size={12} class="shrink-0" aria-hidden="true" />
 				<span>Manual account — add & edit transactions by hand</span>
+			{:else if sync.state === 'synced' || sync.state === 'attention'}
+				<span
+					class="size-2 shrink-0 rounded-full ring-[3px] {sync.state === 'synced'
+						? 'bg-success-500 ring-success-500/20'
+						: 'bg-warning-500 ring-warning-500/20'}"
+					aria-hidden="true"
+				></span>
+				<span class="shrink-0 font-medium text-text-secondary">Bank sync</span>
+				<span class="min-w-0 truncate" title={sync.aspspName}>
+					· {prettyProduct(sync.product) ?? sync.aspspName}
+				</span>
+				<span
+					class="ml-auto shrink-0 tabular-nums {sync.state === 'attention'
+						? 'font-medium text-warning-600'
+						: ''}"
+				>
+					{#if sync.needsReconnect}
+						Reconnect
+					{:else if sync.state === 'attention' && sync.daysLeft !== null}
+						Consent ends in {sync.daysLeft} {sync.daysLeft === 1 ? 'day' : 'days'}
+					{:else if sync.lastSyncedAt}
+						Synced {shortAgo(sync.lastSyncedAt)}
+					{:else}
+						Not synced yet
+					{/if}
+				</span>
+			{:else if sync.state === 'available'}
+				<span class="size-2 shrink-0 rounded-full border border-border-strong" aria-hidden="true"
+				></span>
+				<span>Bank sync available</span>
+				<span
+					class="ml-auto shrink-0 font-medium text-primary-600 transition-colors group-hover:text-primary-700"
+					>Connect →</span
+				>
 			{:else}
-				<span>🔒</span>
-				<span>Automatic sync — Coming soon</span>
+				<FileUp size={12} class="shrink-0" aria-hidden="true" />
+				<span>Imported from files</span>
 			{/if}
 		</div>
 	</Card.Root>
