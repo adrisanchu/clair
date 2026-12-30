@@ -1,8 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { format } from 'date-fns';
 	import { Check, Eye, History, Landmark, RefreshCw } from '@lucide/svelte';
@@ -114,8 +113,13 @@
 			: null
 	);
 
-	onMount(() => {
-		if (page.url.searchParams.get('bankSync') !== 'connected') return;
+	// Back from the bank login (?bankSync=connected[&then=…]). afterNavigate, not onMount: the
+	// callback redirects here with a full page load, and replaceState throws until the router is
+	// initialised, which would leave the card half-mounted (dead buttons). Runs once.
+	let handledReturn = false;
+	afterNavigate(() => {
+		if (handledReturn || page.url.searchParams.get('bankSync') !== 'connected') return;
+		handledReturn = true;
 		const then = page.url.searchParams.get('then');
 		// Same page, without the ?bankSync=connected flag
 		replaceState(resolve(`/accounts/${accountId}`), page.state);
