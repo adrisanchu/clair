@@ -353,7 +353,13 @@
 							{:else}
 								<tr>
 									<td colspan="5" class="px-3 py-8 text-center text-text-tertiary"
-										>No transactions in the last 90 days.</td
+										>{#if preview.mode === 'history'}
+											The bank returned no transactions. Banks share older history only for a few
+											minutes after you log in; after that, an account with no movements in the last
+											90 days comes back empty.
+										{:else}
+											No transactions in the last 90 days.
+										{/if}</td
 									>
 								</tr>
 							{/each}

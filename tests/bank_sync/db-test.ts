@@ -22,7 +22,8 @@
  *     each row to its file twin and removes the review row; a touched or still-ambiguous review
  *     row stays.
  *  J. Account card badges: synced / needs attention / available / none.
- *  K. Revolut pockets share one IBAN: the picker's suggestion goes by currency first.
+ *  K. Revolut pockets share one IBAN: the picker's suggestion goes by currency first. Revolut's
+ *     history window is minutes, not an hour.
  *
  * Run: npx tsx tests/bank_sync/db-test.ts   (driven by `npm run test:all`)
  */
@@ -43,7 +44,8 @@ const { normalizeAll } = await import('../../src/lib/server/bank-sync/normalize.
 const { API_HINTS } = await import('../../src/lib/server/bank-sync/hints.js');
 const { preCategorize } = await import('../../src/lib/server/parsers/pre-categorize.js');
 const { previewAccount } = await import('../../src/lib/server/bank-sync/preview.js');
-const { syncAccount, getBankSyncBadges } = await import('../../src/lib/server/bank-sync/sync.js');
+const { syncAccount, getBankSyncBadges, withinHistoryWindow } =
+	await import('../../src/lib/server/bank-sync/sync.js');
 const { suggestPick } = await import('../../src/lib/server/bank-sync/connections.js');
 const { encryptSecret } = await import('../../src/lib/server/bank-sync/crypto.js');
 const { generateKeyPairSync } = await import('node:crypto');
@@ -952,6 +954,16 @@ try {
 				{ ...pockets[1], linkedTo: 'Revolut (SEK)' },
 				pockets[2]
 			]) === null
+		);
+	}
+	// ── K2. history window per bank ────────────────────────────────────────────
+	{
+		const loginAgo = (min: number) => new Date(Date.now() - min * 60_000);
+		check('Revolut: open 3 min after login', withinHistoryWindow(loginAgo(3), 'revolut_eu'));
+		check('Revolut: closed 9 min after login', !withinHistoryWindow(loginAgo(9), 'revolut_eu'));
+		check(
+			'Bankinter: still open 30 min after login',
+			withinHistoryWindow(loginAgo(30), 'bankinter_es')
 		);
 	}
 } finally {

@@ -54,8 +54,8 @@
 				uploadId: string;
 			} | null;
 			historyFrom: Date | string | null;
-			/** The bank still shares history older than 90 days (about an hour after login). */
-			historyWindowOpen: boolean;
+			/** When the bank stops sharing history older than 90 days (a short time after login). */
+			historyWindowEndsAt: Date | string;
 		} | null;
 		canDisconnect: boolean;
 		/** The account's owner: may rename it and correct its IBAN digits. */
@@ -70,6 +70,17 @@
 	let busy = $state<'connect' | 'sync' | 'history' | 'disconnect' | null>(null);
 	let error = $state<string | null>(null);
 	let previewOpen = $state(false);
+
+	// The history window closes a few minutes after the bank login: tick so the card follows it.
+	let now = $state(Date.now());
+	$effect(() => {
+		const id = setInterval(() => (now = Date.now()), 15_000);
+		return () => clearInterval(id);
+	});
+	const historyWindowOpen = $derived(!!link && new Date(link.historyWindowEndsAt).getTime() > now);
+	const windowMinutesLeft = $derived(
+		link ? Math.max(1, Math.ceil((new Date(link.historyWindowEndsAt).getTime() - now) / 60_000)) : 0
+	);
 	let previewHistory = $state(false);
 
 	const needsReconnect = $derived(!!link && link.status !== 'active');
@@ -401,10 +412,11 @@
 			{#if !needsReconnect && hasCredentials && link.connectedByMe}
 				<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-text-secondary">
 					<span class="min-w-0 flex-1">
-						{#if link.historyWindowOpen}
-							You logged in at the bank less than an hour ago: it shares its full history now.
+						{#if historyWindowOpen}
+							The bank shares its full history for about {windowMinutesLeft}
+							{windowMinutesLeft === 1 ? 'more minute' : 'more minutes'}.
 						{:else}
-							Banks share history older than 90 days only for about an hour after you log in.
+							Banks share history older than 90 days only for a short time after you log in.
 						{/if}
 					</span>
 					<Button
@@ -412,12 +424,12 @@
 						variant="outline"
 						class="h-7 gap-1.5 text-xs"
 						disabled={busy !== null}
-						onclick={() => (link!.historyWindowOpen ? sync('history') : reconnect('history'))}
+						onclick={() => (historyWindowOpen ? sync('history') : reconnect('history'))}
 					>
 						<History size={13} />
 						{busy === 'history'
 							? 'Fetching history…'
-							: link.historyWindowOpen
+							: historyWindowOpen
 								? 'Fetch older history'
 								: 'Log in to fetch older history'}
 					</Button>
@@ -539,7 +551,7 @@
 		accountName={account.displayName}
 		currency={account.currency}
 		clairBalance={account.currentBalance}
-		historyWindowOpen={link.historyWindowOpen}
+		{historyWindowOpen}
 		bind:history={previewHistory}
 		onSync={() => sync(previewHistory ? 'history' : 'incremental')}
 		onReconnect={() => reconnect('preview_history')}

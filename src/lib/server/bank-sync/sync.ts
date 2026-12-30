@@ -44,9 +44,19 @@ export type SyncResult =
 	| ({ ok: true; fetched: number; mode: SyncMode; oldest: string | null } & IngestResult)
 	| { ok: false; needsReconnect: boolean; needsFreshLogin?: boolean; message: string };
 
+/** When the bank stops sharing history older than 90 days, after a login at `authorizedAt`. */
+export function historyWindowEnd(authorizedAt: Date, bankProfileId: string | null): Date {
+	const minutes = hintsFor(bankProfileId).historyWindowMin ?? HISTORY_WINDOW_MIN;
+	return new Date(authorizedAt.getTime() + minutes * 60_000);
+}
+
 /** True while the bank still shares history older than 90 days after the last login. */
-export function withinHistoryWindow(authorizedAt: Date, now = Date.now()): boolean {
-	return now - authorizedAt.getTime() < HISTORY_WINDOW_MIN * 60_000;
+export function withinHistoryWindow(
+	authorizedAt: Date,
+	bankProfileId: string | null,
+	now = Date.now()
+): boolean {
+	return now < historyWindowEnd(authorizedAt, bankProfileId).getTime();
 }
 
 export async function syncAccount(opts: {
@@ -89,13 +99,16 @@ export async function syncAccount(opts: {
 		const mode: SyncMode =
 			opts.mode === 'history' || !link.syncedThrough ? 'history' : 'incremental';
 		// The connection row is created right after the bank login, so its age is the window's.
-		if (opts.mode === 'history' && !withinHistoryWindow(connection.createdAt))
+		if (
+			opts.mode === 'history' &&
+			!withinHistoryWindow(connection.createdAt, account.bankProfileId)
+		)
 			return {
 				ok: false,
 				needsReconnect: false,
 				needsFreshLogin: true,
 				message:
-					'Banks share older history only for about an hour after you log in. Log in at the bank again to fetch it.'
+					'Banks share older history only for a short time after you log in. Log in at the bank again to fetch it.'
 			};
 		const txs = await getAllTransactions(
 			creds,
@@ -232,8 +245,10 @@ export interface BankSyncState {
 		historyFrom: Date | null;
 		/** When the user last logged in at the bank (the history window starts here). */
 		authorizedAt: Date;
-		/** The bank still shares history older than 90 days (HISTORY_WINDOW_MIN after login). */
+		/** The bank still shares history older than 90 days (a short time after login). */
 		historyWindowOpen: boolean;
+		/** When it stops: the card closes the window live, without a reload. */
+		historyWindowEndsAt: Date;
 	} | null;
 }
 
@@ -281,7 +296,8 @@ export async function getBankSyncState(
 					lastSyncSummary: link.lastSyncSummary,
 					historyFrom: link.historyFrom,
 					authorizedAt: link.connection.createdAt,
-					historyWindowOpen: withinHistoryWindow(link.connection.createdAt)
+					historyWindowOpen: withinHistoryWindow(link.connection.createdAt, account.bankProfileId),
+					historyWindowEndsAt: historyWindowEnd(link.connection.createdAt, account.bankProfileId)
 				}
 			: null
 	};

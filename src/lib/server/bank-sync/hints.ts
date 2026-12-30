@@ -25,6 +25,11 @@ export interface ApiHints {
 	dateField?: 'booking' | 'transaction';
 	/** A description that marks a currency exchange leg, when the API carries no type. */
 	fxDescriptionPattern?: RegExp;
+	/**
+	 * Minutes after the bank login during which it shares history older than 90 days, when the
+	 * bank is known to be stricter than HISTORY_WINDOW_MIN.
+	 */
+	historyWindowMin?: number;
 }
 
 /**
@@ -80,7 +85,10 @@ export const API_HINTS: Record<BankSyncProfile, ApiHints> = {
 		transferCodes: ISO_CREDIT_TRANSFER,
 		balancePreference: BOOKED_FIRST,
 		dateField: 'transaction',
-		fxDescriptionPattern: revolut_eu.fxCandidateDescriptionPattern
+		fxDescriptionPattern: revolut_eu.fxCandidateDescriptionPattern,
+		// Seen 2026-12-29: a SEK pocket's 9-month-old rows came back 2 and 3 minutes after the
+		// login, and nothing older than 90 days 9 minutes after it.
+		historyWindowMin: 5
 	},
 	// Bankinter: the export's `Descripción` ("TRANSF NOMIN /…", "RECIBO /…") is expected as the
 	// first remittance line; any further lines are context.

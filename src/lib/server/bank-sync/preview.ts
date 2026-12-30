@@ -79,9 +79,12 @@ export async function previewAccount(
 	if (session.status !== 'AUTHORIZED')
 		throw new BankSyncError('The bank consent has ended. Reconnect the account.', 409);
 
-	if (opts.history && !withinHistoryWindow(link.connection.createdAt))
+	if (
+		opts.history &&
+		!withinHistoryWindow(link.connection.createdAt, link.bankAccount.bankProfileId)
+	)
 		throw new BankSyncError(
-			'Banks share older history only for about an hour after you log in. Log in at the bank again to see it.',
+			'Banks share older history only for a short time after you log in. Log in at the bank again to see it.',
 			NEEDS_FRESH_LOGIN
 		);
 	const dateFrom = opts.history
