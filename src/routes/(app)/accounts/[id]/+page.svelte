@@ -24,6 +24,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { toast } from 'svelte-sonner';
 	import JointAccountCard from '$lib/components/accounts/JointAccountCard.svelte';
+	import BankSyncCard from '$lib/components/accounts/BankSyncCard.svelte';
 	import type { PageData } from './$types';
 	import type { AccountVisibility } from '$lib/types';
 
@@ -326,6 +327,17 @@
 				View transactions →
 			</a>
 		</div>
+	{/if}
+
+	<!-- Bank sync (Enable Banking): supported banks only, for whoever can import into the account -->
+	{#if data.bankSync.available && (data.isOwner || data.account.visibility === 'full')}
+		<BankSyncCard
+			account={data.account}
+			hasCredentials={data.bankSync.hasCredentials}
+			link={data.bankSync.link}
+			canDisconnect={data.isOwner || !!data.bankSync.link?.connectedByMe}
+			canEdit={data.isOwner}
+		/>
 	{/if}
 
 	<!-- Upload history (owner, or full-access partner) -->

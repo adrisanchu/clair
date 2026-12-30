@@ -161,7 +161,7 @@ that drifts from them is easy to diagnose. Verify against a fresh reference file
   style (`(19.50)`): `parseAmount` reads parentheses as negative and `normalizeRow` ignores the sign
   of a debit column. `Credito` holds the monthly `CARGA` top-up. `Movimiento` has always been 0; the
   `pluxee_es` `POST_NORMALIZE` hook adds it as exported, so `Saldo Inicial + Debito + Credito +
-  Movimiento = Saldo Final` keeps holding. EUR only, no fee/status column.
+Movimiento = Saldo Final` keeps holding. EUR only, no fee/status column.
 - **Balance:** `Saldo Final` is the balance after the row. `Saldo Inicial` repeats the previous row's.
 - **Type:** `Tipo` = `CONSUMO` (purchase), `CARGA` (top-up), `SALDO` (summary). A `CARGA` is paid by the
   employer: income, not a transfer (no counterpart account).
@@ -171,3 +171,106 @@ that drifts from them is easy to diagnose. Verify against a fresh reference file
   block is trusted; the row chain is.
 - **Fragile if:** Pluxee adds or removes a line above the header (shifts row 15), renames columns,
   or starts using `Movimiento` with a meaning that isn't "signed adjustment".
+
+## API sources (bank sync)
+
+A bank can also be read through Enable Banking (`src/lib/server/bank-sync/`). The API is a second
+source of `NormalizedTransaction`s, next to the file parsers: `normalize.ts` converts each API row,
+then the rows go through the same `preCategorize` and the same import core
+(`src/lib/server/import/ingest.ts`) as an upload. Per-bank behaviour lives in `bank-sync/hints.ts`
+(the API's `POST_NORMALIZE`), and only profiles listed in `BANK_SYNC_PROFILES`
+(`$lib/constants/bank-sync.ts`) offer Connect.
+
+> ⚠️ **Unverified until real responses are recorded.** Everything below comes from Enable
+> Banking's documented schema; no Bankinter or CaixaBank response has been seen yet. Record them as
+> `tests/data/enablebanking_<bank>_*.json` and adjust the hints and this section.
+
+### Field mapping
+
+| `NormalizedTransaction` | Enable Banking | How it differs from the export |
+|---|---|---|
+| `accountingDate` | `booking_date`, else `transaction_date`, else `value_date` (UTC midnight) | Date only (Revolut and Trade Republic exports carry a time) |
+| `valueDate` | `value_date` | Same |
+| `amount` | `abs(transaction_amount.amount)`, negative when `credit_debit_indicator = DBIT` | Net only: `fee` = 0, no `tax` |
+| `amountOriginal` / `currencyOriginal` | `exchange_rate.instructed_amount` when in another currency | No type column, so no FX candidate flag yet (#30) |
+| `description` | per bank (hints), from `remittance_information` | **Never the export's wording**, see dedup below |
+| `notes` | remaining remittance lines (hints) + the user's `note` | |
+| `runningBalance` | `balance_after_transaction` (posted rows only) | Often absent: the ledger is anchored with `GET /balances` instead (booked types first: CLBD, ITBD…) |
+| `status` | `BOOK` → posted · `PDNG`/`HOLD`/`SCHD` → pending · `CNCL`/`RJCT` dropped; 0 € rows dropped (card checks, which exports leave out; the preview lists them with `skipReason`) | The Bankinter and CaixaBank exports only have posted rows |
+| `rawType` | `bank_transaction_code` code-sub_code-description | ISO credit-transfer codes (`ICDT`/`RCDT`) flag transfer candidates; income wording still wins |
+| `counterpartyName` | `creditor.name` on a debit, `debtor.name` on a credit | New for most banks |
+| `counterpartyIbanLast4` | the other side's `*_account.iban`, last 4 digits only | New for most banks: the strongest transfer evidence |
+| `providerRef` | `entry_reference` | Separate from `externalId` on purpose (dedup) |
+| — | `merchant_category_code` | Not used yet (a future AI tagging hint) |
+| `security` | — | Not available: Trade Republic stays a file import |
+
+### Dedup between a file and the API
+
+The API never words a row like the export, so a synced row must still find its file twin
+(`classifyBatch`, `server/dedup.ts`):
+
+- **Phase 0c:** same `providerRef` → the same row (and pending → posted updates its status).
+- Phases 1–3 as for files. A same-day + amount match between the two sources keeps the file's
+  description.
+- **Phase 4 (synced rows only):** same amount, booking or value day within
+  `CROSS_SOURCE_DAY_TOLERANCE` (2 days) of a stored row without a `providerRef`, description
+  ignored. One candidate → the same row; several → `review`.
+- On any match with a file row, the import stores the `providerRef` and fills in the counterparty
+  and value date the file lacked (`applyProviderRef`), never user fields.
+
+### Account objects (verified on Bankinter, 2026-12-28)
+
+`name` is the **account holder's** name, not the account's. Bankinter fills `product`
+("CUENTA NÓMINA", "Cuenta Inteligente Promoción"), `cash_account_type` (`CACC`), `currency`,
+`account_id.iban` and `account_servicer.bic_fi`; `details`, `usage` and the servicer's name are
+null. Clair titles an account by `product`, then `details`, then its type
+(`bankAccountTitle()` in `$lib/bank-sync.ts`), and reads each account's balance at the callback
+so the picker can show it.
+
+### History depth
+
+Enable Banking: "Most ASPSPs provide access to at least one year of transactions", but many limit
+it to the last 90 days once about an hour has passed since the bank login. Clair asks for everything
+(`strategy=longest`, no `date_from`) on the first sync and on "Fetch older history", within that
+hour. Bankinter's real depth is recorded per account in `bank_account_links.history_from` after a
+history run.
+
+### `bankinter_es` (API hypotheses)
+
+- **Verified 2026-12-28:** every remittance line starts with `/TXT/D|` (debit) or `/TXT/H|`
+  (credit), a Redsys marker the export doesn't have. `remittanceLines()` strips it: with it, two
+  same-day, same-amount transfers couldn't be told apart from their file rows and went to review.
+- Description = the first remittance line (expected to match the export's `Descripción`, e.g.
+  `TRANSF NOMIN /…`); further lines go to notes. Check that payslips still match
+  `INCOME_DESCRIPTION_PATTERN` once real rows are seen.
+- Login: no app switch, even with Bankinter Móvil installed.
+
+### `revolut_eu` (API hypotheses)
+
+- Enable Banking lists Revolut under ES (and LT), personal accounts, 180-day consent (checked
+  2026-12-28). Each currency pocket is its own bank account, **all with the same IBAN**: the
+  picker suggests by currency first (`suggestPick`), and the stable `identification_hash` includes
+  the currency, so a reconnect maps every pocket back.
+- Date = `transaction_date` first (`dateField: 'transaction'`): the export dates a row by
+  "Fecha de inicio", when it started, not when it was booked.
+- **History window: minutes, not an hour** (seen 2026-12-29): a SEK pocket's 9-month-old rows
+  came back 2 and 3 minutes after the login, nothing older than 90 days 9 minutes after it
+  (`historyWindowMin: 5`). A pocket with no movements in 90 days then comes back empty.
+- **Older than 90 days → use the CSV export.** The API can go further back only in those first
+  minutes, and how far is unknown (the EUR pocket only came back to 90 days). Ongoing syncs need
+  no more: each reads from the last one, as long as the account is synced at least every 90
+  days. A longer gap is filled from the CSV (dedup matches the overlap).
+- **Verified on the EUR pocket** (2026-12-29): 81 of 99 rows matched their CSV twins; the rest
+  were new. Revolut's API sends 0 € card checks the export leaves out (now skipped).
+- Exchanges: the API has no type column, so the export profile's
+  `fxCandidateDescriptionPattern` ("Conversión a…", "Exchanged to…") sets `isFxCandidate`.
+- Unknown until recorded: whether `transaction_amount` is net of the fee (the export folds the
+  `Comisión` into the amount), how the merchant appears (remittance or `creditor.name`), and how
+  card payments and top-ups word their remittance. Use the Preview before the first sync.
+
+### `caixabank_es` (API hypotheses)
+
+- Description = the first remittance line, **whole**: the export truncates `Movimiento` to ~17
+  characters. Further lines go to notes through `caixabankContext()`, the same "Fecha de
+  operación" noise filter as the file hook.
+- Login: switches to the CaixaBankNow app.

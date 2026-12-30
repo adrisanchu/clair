@@ -30,6 +30,10 @@ export function computeEnrichmentDelta(
 	existing: EnrichableExisting,
 	row: NormalizedTransaction
 ): EnrichmentDelta | undefined {
+	// A synced row is the bank's data, not a person's edit: its notes (remittance text) must never
+	// overwrite what a user wrote. The round trip below is for re-imported files only.
+	if (row.providerRef) return undefined;
+
 	const delta: EnrichmentDelta = {};
 
 	const incomingCategory = row.category?.trim();

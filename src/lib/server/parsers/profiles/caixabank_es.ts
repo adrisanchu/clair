@@ -45,3 +45,14 @@ export const CAIXABANK_ES_HEADER_FINGERPRINT = [
 	'Importe',
 	'Saldo'
 ];
+
+/**
+ * CaixaBank's extra context for a row (`Más datos` in the export, the remittance lines in the
+ * API), or null when it is only the "Fecha de operación: DD-MM-YYYY" noise (~70% of card rows):
+ * that operation date has no slot in our model. Shared by the file hook and bank sync.
+ */
+export function caixabankContext(text: string | null | undefined): string | null {
+	const t = text?.trim() ?? '';
+	if (!t || /^fecha de operaci(?:o|ó)n/i.test(t)) return null;
+	return t;
+}

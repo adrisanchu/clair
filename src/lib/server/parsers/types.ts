@@ -117,6 +117,9 @@ export interface NormalizedTransaction {
 	notes: string | null; // from CSV if user pre-filled a notes column; null otherwise
 	internalId: string | null; // Clair transaction id echoed back by an exported+re-imported file; null otherwise
 	externalId?: string | null; // the bank's unique id, from profile.externalIdColumn
+	// The bank's id for the row from a bank sync (Enable Banking `entry_reference`). Separate from
+	// externalId: a file row and its synced twin must still be able to match (dedup.ts).
+	providerRef?: string | null;
 	counterpartyName?: string | null; // other party of a transfer, when exported separately
 	counterpartyIbanLast4?: string | null; // never the full IBAN
 	security?: SecurityDetails | null;
@@ -149,6 +152,12 @@ export interface DedupResult {
 	// Present when a matched row also carries edited enrichment to apply. Attached to
 	// any matching action (skip/update_status/update_desc) — the import loop applies it.
 	enrichment?: EnrichmentDelta;
+	// A synced row matched a stored row that has no providerRef yet (typically one imported from a
+	// file): store the ref, and fill in counterparty / value date it lacks. Never user fields.
+	attachRef?: boolean;
+	// An earlier sync's review row (same ref) that this row turned out to duplicate: the import
+	// removes it, unless the user has touched it. See classifyBatch phase 0c.
+	supersedes?: string;
 }
 
 export interface UploadSummary {

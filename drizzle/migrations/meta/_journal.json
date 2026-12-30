@@ -197,6 +197,27 @@
       "when": 1798370004458,
       "tag": "0028_drop_user_role",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798403627985,
+      "tag": "0029_bank_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798453850007,
+      "tag": "0030_bank_sync_account_info",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798458706638,
+      "tag": "0031_bank_sync_history",
+      "breakpoints": true
     }
   ]
 }

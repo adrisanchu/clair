@@ -8,6 +8,7 @@ import { getAllProfiles } from '$lib/server/parsers/index.js';
 import { getUnresolvedFxAccounts } from '$lib/server/currency-converter.js';
 import { getEurBalances } from '$lib/server/balance.js';
 import { queryNetInvested } from '$lib/server/db/queries.js';
+import { getBankSyncBadges } from '$lib/server/bank-sync/sync.js';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) error(401);
@@ -51,10 +52,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 					.groupBy(bankAccounts.id)
 					.orderBy(bankAccounts.createdAt);
 
-	const [unresolvedFx, eurBalances, netInvested] = await Promise.all([
+	const [unresolvedFx, eurBalances, netInvested, bankSync] = await Promise.all([
 		user?.workspaceId ? getUnresolvedFxAccounts(user.workspaceId) : Promise.resolve([]),
 		getEurBalances(accounts.map((a) => a.id)),
-		queryNetInvested(accounts.map((a) => a.id))
+		queryNetInvested(accounts.map((a) => a.id)),
+		getBankSyncBadges(accounts)
 	]);
 
 	return {
@@ -64,7 +66,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 			balanceEur: eurBalances.get(a.id)?.balanceEur ?? 0,
 			eurPartial: eurBalances.get(a.id)?.eurPartial ?? false,
 			netInvested: netInvested.get(a.id) ?? 0,
-			isOwner: a.ownerUserId === locals.user!.id
+			isOwner: a.ownerUserId === locals.user!.id,
+			bankSync: bankSync.get(a.id) ?? { state: 'none' as const }
 		})),
 		profiles: getAllProfiles().map((p) => ({
 			id: p.bankProfileId,

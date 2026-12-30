@@ -19,6 +19,12 @@ import { SECURITY_EVENTS } from '../../constants/securities';
 import { STREAM_KINDS, STREAM_STATUSES } from '../../constants/recurring';
 import { LINK_TYPES } from '../../constants/links';
 import { WORKSPACE_ROLES } from '../../constants/workspaces';
+import {
+	BANK_AUTH_PURPOSES,
+	BANK_CONNECTION_STATUSES,
+	BANK_SYNC_ENVIRONMENTS,
+	UPLOAD_SOURCES
+} from '../../constants/bank-sync';
 
 export { authUser, authSession, authAccount, authVerification } from './auth.schema';
 
@@ -49,7 +55,13 @@ export const transactionStatusEnum = pgEnum('transaction_status', [
 	'reverted'
 ]);
 
-export const syncSourceEnum = pgEnum('sync_source', ['csv_upload', 'cron', 'manual']);
+export const syncSourceEnum = pgEnum('sync_source', ['csv_upload', 'cron', 'manual', 'bank_sync']);
+
+// Bank sync (Enable Banking) — see $lib/constants/bank-sync.ts.
+export const uploadSourceEnum = pgEnum('upload_source', UPLOAD_SOURCES);
+export const bankSyncEnvironmentEnum = pgEnum('bank_sync_environment', BANK_SYNC_ENVIRONMENTS);
+export const bankConnectionStatusEnum = pgEnum('bank_connection_status', BANK_CONNECTION_STATUSES);
+export const bankAuthPurposeEnum = pgEnum('bank_auth_purpose', BANK_AUTH_PURPOSES);
 
 export const conversionConfidenceEnum = pgEnum('conversion_confidence', [
 	'auto',
@@ -155,6 +167,136 @@ export const bankAccounts = coreSchema.table('bank_accounts', {
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 
+// ─── Bank sync (Enable Banking) ────────────────────────────────────────────
+// Each user brings their own Enable Banking app (bring-your-own credentials, free "restricted
+// production" mode): its App ID and private key, encrypted with BANK_SYNC_ENCRYPTION_KEY.
+// A connection is one bank authorization (an Enable Banking session); each Clair account fed
+// by it has a link row. See src/lib/server/bank-sync/.
+
+/** One bank account of an Enable Banking session, as stored for the account picker. */
+export interface BankSessionAccount {
+	uid: string;
+	identificationHash: string | null;
+	name: string | null; // the account holder's name (Berlin Group), not the account's
+	currency: string | null;
+	ibanLast4: string | null; // never the full IBAN
+	product?: string | null; // the bank's product name, e.g. "CUENTA NÓMINA"
+	details?: string | null;
+	cashAccountType?: string | null; // ISO 20022: CACC, SVGS, CARD…
+	usage?: string | null; // PRIV | ORGA
+	// Read while the user is at the callback, so the picker can show it.
+	balance?: { amount: number; currency: string; date: string | null } | null;
+}
+
+/** What the last Sync now did, shown on the account's bank sync card. */
+export interface BankSyncSummary {
+	/** 'history' = everything the bank gives; 'incremental' = since the last sync. */
+	mode?: 'incremental' | 'history';
+	/** Oldest booking day in this sync (yyyy-MM-dd). */
+	oldest?: string | null;
+	fetched: number;
+	imported: number;
+	updated: number;
+	flagged: number;
+	duplicates: number;
+	uploadId: string;
+}
+
+export const bankSyncCredentials = coreSchema.table('bank_sync_credentials', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	// userId references auth.user.id — enforced at app layer (cross-schema)
+	userId: text('user_id').notNull().unique(),
+	appId: text('app_id').notNull(),
+	// AES-256-GCM, `iv.tag.ciphertext` in base64 (bank-sync/crypto.ts). Never sent to the client.
+	privateKeyEnc: text('private_key_enc').notNull(),
+	environment: bankSyncEnvironmentEnum('environment').default('production').notNull(),
+	verifiedAt: timestamp('verified_at'),
+	createdAt: timestamp('created_at').defaultNow().notNull(),
+	updatedAt: timestamp('updated_at').defaultNow().notNull()
+});
+
+export const bankConnections = coreSchema.table('bank_connections', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	// userId references auth.user.id — whose credentials and whose bank login
+	userId: text('user_id').notNull(),
+	workspaceId: text('workspace_id')
+		.notNull()
+		.references(() => workspaces.id, { onDelete: 'cascade' }),
+	aspspName: text('aspsp_name').notNull(),
+	aspspCountry: text('aspsp_country').notNull(),
+	sessionId: text('session_id').notNull(),
+	status: bankConnectionStatusEnum('status').default('active').notNull(),
+	validUntil: timestamp('valid_until'),
+	lastError: text('last_error'),
+	createdAt: timestamp('created_at').defaultNow().notNull()
+});
+
+export const bankAccountLinks = coreSchema.table('bank_account_links', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	bankAccountId: text('bank_account_id')
+		.notNull()
+		.unique()
+		.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+	connectionId: text('connection_id')
+		.notNull()
+		.references(() => bankConnections.id, { onDelete: 'cascade' }),
+	// The account's id within the session (`uid`): changes on every reconnect.
+	accountUid: text('account_uid').notNull(),
+	// Stable across sessions: how a reconnect finds the same account again.
+	identificationHash: text('identification_hash'),
+	// The bank account as the bank describes it (from the session or /details).
+	product: text('product'),
+	cashAccountType: text('cash_account_type'),
+	ibanLast4: text('iban_last4'), // the bank account's, which the Clair account may lack
+	// The balance the bank reported at the last connect or sync, and its date.
+	lastBalance: numeric('last_balance', { precision: 15, scale: 4 }),
+	lastBalanceDate: timestamp('last_balance_date', { mode: 'date' }),
+	lastSyncSummary: jsonb('last_sync_summary').$type<BankSyncSummary>(),
+	// The oldest booking day the bank has ever returned: how far its history goes.
+	historyFrom: timestamp('history_from', { mode: 'date' }),
+	// Last booking day the bank has given us; the next sync starts a few days before it.
+	syncedThrough: timestamp('synced_through', { mode: 'date' }),
+	lastSyncedAt: timestamp('last_synced_at'),
+	createdAt: timestamp('created_at').defaultNow().notNull()
+});
+
+// A bank authorization in flight: the random `state` sent to Enable Banking is only in the
+// redirect, this table keeps its SHA-256 (same pattern as invites). One use, short-lived.
+export const bankAuthRequests = coreSchema.table('bank_auth_requests', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	stateHash: text('state_hash').notNull().unique(),
+	// userId references auth.user.id — enforced at app layer
+	userId: text('user_id').notNull(),
+	workspaceId: text('workspace_id')
+		.notNull()
+		.references(() => workspaces.id, { onDelete: 'cascade' }),
+	bankAccountId: text('bank_account_id')
+		.notNull()
+		.references(() => bankAccounts.id, { onDelete: 'cascade' }),
+	aspspName: text('aspsp_name').notNull(),
+	aspspCountry: text('aspsp_country').notNull(),
+	// What to do once back: just link, or fetch / preview the older history while the bank allows.
+	purpose: bankAuthPurposeEnum('purpose').default('connect').notNull(),
+	// Set once the bank sent the user back and the session exists: the callback page then
+	// asks which bank account feeds the Clair account (when the session has more than one).
+	connectionId: text('connection_id').references(() => bankConnections.id, {
+		onDelete: 'cascade'
+	}),
+	// The session's accounts, masked (Enable Banking returns their details only once).
+	sessionAccounts: jsonb('session_accounts').$type<BankSessionAccount[]>(),
+	expiresAt: timestamp('expires_at').notNull(),
+	usedAt: timestamp('used_at'),
+	createdAt: timestamp('created_at').defaultNow().notNull()
+});
+
 // ─── Joint accounts ────────────────────────────────────────────────────────
 // Whose money an account is, as opposed to who can see it (`visibility`). Each member carries a
 // share of the account's spending and income; `share` null on every member = equal split (1/n).
@@ -210,7 +352,9 @@ export const csvUploads = coreSchema.table('csv_uploads', {
 		.references(() => bankAccounts.id, { onDelete: 'cascade' }),
 	// userId references auth.user.id — enforced at app layer
 	userId: text('user_id').notNull(),
+	// A file's name, or a label like "Bank sync 2026-12-27" when `source` is 'bank_sync'.
 	filename: text('filename').notNull(),
+	source: uploadSourceEnum('source').default('file').notNull(),
 	bankProfileId: text('bank_profile_id').notNull(),
 	rowCount: integer('row_count').notNull(),
 	importedCount: integer('imported_count').notNull(),
@@ -238,6 +382,10 @@ export const transactions = coreSchema.table(
 			.references(() => bankAccounts.id, { onDelete: 'cascade' }),
 		csvUploadId: text('csv_upload_id').references(() => csvUploads.id, { onDelete: 'set null' }),
 		externalId: text('external_id'),
+		// The bank's id for the row as Enable Banking reports it (`entry_reference`). Kept apart
+		// from `externalId` on purpose: dedup treats two different external ids as different rows,
+		// which would split a file row from its synced twin. See classifyBatch in dedup.ts.
+		providerRef: text('provider_ref'),
 
 		accountingDate: timestamp('accounting_date', { mode: 'date' }).notNull(),
 		valueDate: timestamp('value_date', { mode: 'date' }),
@@ -330,6 +478,9 @@ export const transactions = coreSchema.table(
 	},
 	(t) => [
 		uniqueIndex('transactions_dedup_idx').on(t.bankAccountId, t.externalId),
+		index('transactions_provider_ref_idx')
+			.on(t.bankAccountId, t.providerRef)
+			.where(sql`${t.providerRef} IS NOT NULL`),
 		index('transactions_accounting_date_idx').on(t.bankAccountId, t.accountingDate),
 		index('transactions_transfer_idx').on(t.transferCounterpartId),
 		index('transactions_conversion_idx').on(t.conversionId)
@@ -661,7 +812,10 @@ export const currencyConversionsRelations = relations(currencyConversions, ({ on
 }));
 
 export const workspaceMembersRelations = relations(workspaceMembers, ({ one }) => ({
-	workspace: one(workspaces, { fields: [workspaceMembers.workspaceId], references: [workspaces.id] }),
+	workspace: one(workspaces, {
+		fields: [workspaceMembers.workspaceId],
+		references: [workspaces.id]
+	}),
 	user: one(authUser, { fields: [workspaceMembers.userId], references: [authUser.id] })
 }));
 
@@ -679,4 +833,19 @@ export const userRelations = relations(authUser, ({ many }) => ({
 	paidTransactions: many(transactions),
 	invitesSent: many(invites),
 	workspaceMemberships: many(workspaceMembers)
+}));
+
+export const bankConnectionsRelations = relations(bankConnections, ({ many }) => ({
+	links: many(bankAccountLinks)
+}));
+
+export const bankAccountLinksRelations = relations(bankAccountLinks, ({ one }) => ({
+	connection: one(bankConnections, {
+		fields: [bankAccountLinks.connectionId],
+		references: [bankConnections.id]
+	}),
+	bankAccount: one(bankAccounts, {
+		fields: [bankAccountLinks.bankAccountId],
+		references: [bankAccounts.id]
+	})
 }));
