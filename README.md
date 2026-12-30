@@ -211,7 +211,10 @@ They use a self-signed certificate: accept the browser warning once. They also s
 `BETTER_AUTH_URL` to the https address, so log in again there (cookies are per scheme).
 
 Then open a Bankinter, CaixaBank or Revolut account in Clair → **Connect bank**, log in at the bank, and
-use **Sync now** whenever you want new transactions. The consent lasts up to 180 days; Clair
+use **Sync now** whenever you want new transactions. Banks share more than the last 90 days only
+for a short time after you log in (Revolut: a few minutes), so for older history import the bank's
+CSV export once; duplicates between the two are matched. After that, syncing at least every 90
+days leaves no gaps. The consent lasts up to 180 days; Clair
 warns before it ends. Other banks follow as their sync is verified.
 
 ### Email (Resend)

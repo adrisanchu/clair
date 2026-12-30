@@ -253,6 +253,15 @@ history run.
   the currency, so a reconnect maps every pocket back.
 - Date = `transaction_date` first (`dateField: 'transaction'`): the export dates a row by
   "Fecha de inicio", when it started, not when it was booked.
+- **History window: minutes, not an hour** (seen 2026-12-29): a SEK pocket's 9-month-old rows
+  came back 2 and 3 minutes after the login, nothing older than 90 days 9 minutes after it
+  (`historyWindowMin: 5`). A pocket with no movements in 90 days then comes back empty.
+- **Older than 90 days → use the CSV export.** The API can go further back only in those first
+  minutes, and how far is unknown (the EUR pocket only came back to 90 days). Ongoing syncs need
+  no more: each reads from the last one, as long as the account is synced at least every 90
+  days. A longer gap is filled from the CSV (dedup matches the overlap).
+- **Verified on the EUR pocket** (2026-12-29): 81 of 99 rows matched their CSV twins; the rest
+  were new. Revolut's API sends 0 € card checks the export leaves out (now skipped).
 - Exchanges: the API has no type column, so the export profile's
   `fxCandidateDescriptionPattern` ("Conversión a…", "Exchanged to…") sets `isFxCandidate`.
 - Unknown until recorded: whether `transaction_amount` is net of the fee (the export folds the

@@ -489,7 +489,9 @@ Read-only PSD2 account information through Enable Banking, as a second source ne
 - **AI after dedup**: `autoTagUpload` only sees rows the run inserted, minus `status = 'review'` (possible
   duplicates are tagged once the user keeps them).
 - **History**: banks share more than 90 days only for about an hour after the bank login
-  (`HISTORY_WINDOW_MIN`, measured from `bank_connections.created_at`). The first sync and "Fetch older
+  (`HISTORY_WINDOW_MIN`, measured from `bank_connections.created_at`; stricter banks set
+  `historyWindowMin` in their hints: Revolut 5). In practice, Revolut history older than 90 days
+  comes from the CSV export; bank sync keeps the account current if synced at least every 90 days. The first sync and "Fetch older
   history" call `strategy=longest` with **no** `date_from` (it would be a hard floor); later syncs read
   since `synced_through` minus `SYNC_OVERLAP_DAYS`. Outside the window a history run returns
   `needsFreshLogin` (preview: 412) and the card logs in again with `purpose` = `history` /
